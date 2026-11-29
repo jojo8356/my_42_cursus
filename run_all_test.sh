@@ -331,6 +331,15 @@ run_suite() {
 			"$@"
 		) 2>&1 | tee "$log_file"
 		rc=${PIPESTATUS[0]}
+	elif [[ "$id" == "ft_printf" ]]; then
+		# Keep the full output in the log, but show only progress markers live.
+		(
+			cd -- "$cwd" || exit 125
+			reset_test_environment
+			[[ ! -x .venv/bin/python ]] || PATH="$PWD/.venv/bin:$PATH"
+			"$@"
+		) 2>&1 | tee "$log_file" | grep --line-buffered '^FTPRINTF_PROGRESS:'
+		rc=${PIPESTATUS[0]}
 	else
 		(
 			cd -- "$cwd" || exit 125

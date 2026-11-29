@@ -240,26 +240,53 @@ static void	test_literals(void)
 	MIX_CHECK("%%", 0);
 }
 
+static void	report_progress(const char *phase, int done, int total)
+{
+	int	percent;
+
+	percent = 0;
+	if (total > 0)
+		percent = done * 100 / total;
+	fprintf(stderr, "FTPRINTF_PROGRESS: [%s] %d%% (%d/%d conversion cases)\n",
+		phase, percent, done, total);
+	fflush(stderr);
+}
+
 int	main(void)
 {
 	char	path[] = "/tmp/ftprintf_cap_XXXXXX";
+	const char	*phase;
 	int		i;
+	int		next_percent;
+	int		percent;
 
+	phase = getenv("FTPRINTF_PHASE");
+	if (phase == NULL || phase[0] == '\0')
+		phase = "differential";
 	g_fd = mkstemp(path);
 	unlink(path);
 	g_saved = dup(1);
 	if (g_fd < 0 || g_saved < 0)
 		return (2);
+	report_progress(phase, 0, CASE_COUNT);
 	i = 0;
+	next_percent = 10;
 	while (i < CASE_COUNT)
 	{
 		run_case(&g_cases[i]);
 		i++;
+		percent = i * 100 / CASE_COUNT;
+		if (percent >= next_percent && i < CASE_COUNT)
+		{
+			report_progress(phase, i, CASE_COUNT);
+			next_percent += 10;
+		}
 	}
 	test_write_error();
 	test_null_format();
 	test_mixed();
 	test_literals();
+	report_progress(phase, CASE_COUNT, CASE_COUNT);
 	dup2(g_saved, 1);
 	close(g_saved);
 	close(g_fd);
