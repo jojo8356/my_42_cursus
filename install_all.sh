@@ -1,0 +1,513 @@
+#!/usr/bin/env bash
+# =============================================================================
+# install_all.sh — install the host toolchains and project dependencies
+#
+# Supported hosts: Debian and Ubuntu Linux (apt).  Python packages are kept in
+# project-local .venv directories; nothing is pip-installed into system Python.
+# This script installs one container runtime only: Docker (preferred for this
+# repository) or Podman.  It installs QEMU only if no supported VM provider is
+# already present, so setup.sh can keep its QEMU > VirtualBox > other priority.
+# =============================================================================
+
+set -Eeuo pipefail
+
+ROOT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+DRY_RUN=0
+ASSUME_YES=0
+SKIP_PYTHON=0
+SKIP_VM=0
+SKIP_CONTAINERS=0
+SKIP_KUBERNETES=0
+SKIP_MLX=0
+RUNTIME_REQUEST="auto"
+
+log()  { printf '\033[36m[install_all]\033[0m %s\n' "$*"; }
+warn() { printf '\033[33m[install_all] WARN:\033[0m %s\n' "$*" >&2; }
+die()  { printf '\033[31m[install_all] ERROR:\033[0m %s\n' "$*" >&2; exit 1; }
+
+usage() {
+	cat <<'USAGE'
+Usage: ./install_all.sh [options]
+
+Install host packages and project dependencies on Debian/Ubuntu Linux.
+Run as your normal user; sudo is used only for apt, services and /usr/local/bin.
+
+Options:
+  --yes                 Do not ask for confirmation before installing
+  --dry-run             Print the planned packages/downloads/venvs; make no changes
+  --runtime auto|docker|podman
+                        Select exactly one container runtime (default: auto)
+  --skip-python         Do not create/update project Python virtual environments
+  --skip-vm             Do not install QEMU when no VM provider is present
+  --skip-containers     Do not install Docker or Podman
+  --skip-kubernetes     Do not install minikube and kubectl
+  --skip-mlx            Do not clone/build/install MiniLibX for graphics projects
+  -h, --help            Show this help
+
+The full install includes C/C++ build and X11/MLX development packages,
+MiniLibX (cloned to the existing git-ignored ./mlx path and installed under
+/usr/local), Python 3 tooling, JDK 17/Maven, QEMU (only if needed), one
+container runtime, minikube and kubectl, plus isolated project Python venvs. The
+Call Me Maybe environment includes PyTorch/Transformers and can be a large
+download. Model weights are not downloaded by this script.
+USAGE
+}
+
+while (($#)); do
+	case "$1" in
+		--yes) ASSUME_YES=1 ;;
+		--dry-run) DRY_RUN=1 ;;
+		--runtime)
+			(($# >= 2)) || die '--runtime requires auto, docker or podman.'
+			RUNTIME_REQUEST="$2"
+			shift
+			;;
+		--skip-python) SKIP_PYTHON=1 ;;
+		--skip-vm) SKIP_VM=1 ;;
+		--skip-containers) SKIP_CONTAINERS=1 ;;
+		--skip-kubernetes) SKIP_KUBERNETES=1 ;;
+		--skip-mlx) SKIP_MLX=1 ;;
+		-h|--help) usage; exit 0 ;;
+		*) die "Unknown option: $1 (use --help)." ;;
+	esac
+	shift
+done
+
+case "$RUNTIME_REQUEST" in
+	auto|docker|podman) ;;
+	*) die "Unsupported runtime '$RUNTIME_REQUEST' (choose auto, docker or podman)." ;;
+esac
+
+require_supported_host() {
+	[[ -r /etc/os-release ]] || die 'Cannot identify this host: /etc/os-release is missing.'
+	# shellcheck disable=SC1091
+	. /etc/os-release
+	case "${ID:-}" in
+		debian|ubuntu) ;;
+		*) die "Unsupported host '${PRETTY_NAME:-${ID:-unknown}}'. This installer supports Debian and Ubuntu only." ;;
+	esac
+	command -v apt-get >/dev/null 2>&1 || die 'apt-get was not found.'
+	command -v python3 >/dev/null 2>&1 || die 'python3 is required to prepare the Python environments.'
+}
+
+qemu_binary_for_host() {
+	case "$(uname -m)" in
+		x86_64|amd64)
+			command -v qemu-system-x86_64 || command -v qemu-system-x || true
+			;;
+		aarch64|arm64)
+			command -v qemu-system-aarch64 || command -v qemu-system-arm || true
+			;;
+		*)
+			command -v qemu-system-x86_64 || command -v qemu-system-aarch64 || true
+			;;
+	esac
+}
+
+detect_hypervisor() {
+	if [[ -n "$(qemu_binary_for_host)" ]]; then
+		printf 'qemu'
+	elif command -v VBoxManage >/dev/null 2>&1 || command -v vboxmanage >/dev/null 2>&1; then
+		printf 'virtualbox'
+	elif command -v virt-install >/dev/null 2>&1 && command -v virsh >/dev/null 2>&1; then
+		# These providers can boot a Debian installer ISO for Born2beRoot.
+		printf 'libvirt'
+	else
+		# Image-only/general-purpose tools (for example Multipass) cannot run the
+		# project's manual Debian ISO + encrypted-LVM installation workflow.
+		printf 'none'
+	fi
+}
+
+runtime_usable() {
+	local runtime="$1"
+	case "$runtime" in
+		docker) command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1 ;;
+		podman) command -v podman >/dev/null 2>&1 && podman info >/dev/null 2>&1 ;;
+		*) return 1 ;;
+	esac
+}
+
+detect_runtime() {
+	if [[ "$RUNTIME_REQUEST" != auto ]]; then
+		printf '%s' "$RUNTIME_REQUEST"
+	elif runtime_usable docker; then
+		printf 'docker'
+	elif runtime_usable podman; then
+		printf 'podman'
+	elif command -v docker >/dev/null 2>&1; then
+		printf 'docker'
+	elif command -v podman >/dev/null 2>&1; then
+		printf 'podman'
+	else
+		# Docker is the default for this repository's Compose, Minikube and
+		# Quarkus Dev Services workflows.
+		printf 'docker'
+	fi
+}
+
+if [[ $EUID -eq 0 && -n "${SUDO_USER:-}" ]]; then
+	die 'Do not launch the whole installer with sudo: run it as your user; it elevates only system operations.'
+fi
+
+require_supported_host
+SELECTED_HYPERVISOR="$(detect_hypervisor)"
+if [[ $SKIP_CONTAINERS -eq 1 ]]; then
+	[[ "$RUNTIME_REQUEST" == auto ]] || die '--runtime cannot be combined with --skip-containers.'
+	SELECTED_RUNTIME='none'
+else
+	SELECTED_RUNTIME="$(detect_runtime)"
+fi
+
+case "$SELECTED_RUNTIME" in
+	docker)
+		RUNTIME_PACKAGES=(docker.io)
+		COMPOSE_PACKAGE=''
+		;;
+	podman)
+		RUNTIME_PACKAGES=(podman uidmap slirp4netns fuse-overlayfs)
+		COMPOSE_PACKAGE=''
+		;;
+	none)
+		RUNTIME_PACKAGES=()
+		COMPOSE_PACKAGE=''
+		;;
+	*) die "Internal error: unexpected runtime '$SELECTED_RUNTIME'." ;;
+esac
+
+if [[ $SKIP_VM -eq 0 && "$SELECTED_HYPERVISOR" == none ]]; then
+	case "$(dpkg --print-architecture 2>/dev/null || uname -m)" in
+		amd64|x86_64)
+			VM_PACKAGES=(qemu-system-x86 qemu-utils qemu-system-gui qemu-kvm ovmf)
+			;;
+		arm64|aarch64)
+			VM_PACKAGES=(qemu-system-arm qemu-utils qemu-system-gui qemu-efi-aarch64)
+			;;
+		*)
+			warn 'No QEMU package set is defined for this architecture; VM setup will need a provider installed separately.'
+			VM_PACKAGES=()
+			;;
+	esac
+elif [[ $SKIP_VM -eq 0 && "$SELECTED_HYPERVISOR" == qemu ]]; then
+	VM_PACKAGES=(qemu-system-x86 qemu-utils qemu-system-gui qemu-kvm)
+else
+	VM_PACKAGES=()
+fi
+
+apt_prefix() {
+	if [[ $EUID -eq 0 ]]; then
+		printf ''
+	elif command -v sudo >/dev/null 2>&1; then
+		printf 'sudo'
+	else
+		die 'System packages require root or sudo.'
+	fi
+}
+
+run_as_root() {
+	local prefix
+	prefix="$(apt_prefix)"
+	if [[ -n "$prefix" ]]; then
+		"$prefix" "$@"
+	else
+		"$@"
+	fi
+}
+
+print_command() {
+	printf '+'
+	printf ' %q' "$@"
+	printf '\n'
+}
+
+confirm_install() {
+	[[ $DRY_RUN -eq 1 || $ASSUME_YES -eq 1 ]] && return 0
+	if [[ ! -t 0 ]]; then
+		die 'Non-interactive install: pass --yes to approve the package and Python dependency installation.'
+	fi
+	printf '\nThis installs apt packages/upstream tools, builds MiniLibX and creates or updates project .venv directories. Continue? [y/N] '
+	local reply
+	IFS= read -r reply
+	[[ "$reply" =~ ^[Yy]([Ee][Ss])?$ ]] || die 'Installation cancelled.'
+}
+
+CORE_PACKAGES=(
+	build-essential gcc g++ clang make cmake ninja-build pkg-config
+	autoconf automake libtool git curl wget ca-certificates unzip zip xz-utils jq file
+	gdb valgrind shellcheck lsof netcat-openbsd socat expect
+	python3 python3-dev python3-venv python3-pip pipx python3-tk
+	openjdk-17-jdk maven
+	libssl-dev zlib1g-dev libffi-dev libreadline-dev libbz2-dev liblzma-dev
+	libsqlite3-dev libpq-dev libncurses-dev
+	libx11-dev libxext-dev libxpm-dev libbsd-dev libxrandr-dev libxinerama-dev
+	libxcursor-dev libxfixes-dev libxi-dev libxrender-dev libgl1-mesa-dev
+	libglu1-mesa-dev libasound2-dev libpng-dev libjpeg-dev
+	xvfb xauth python3-yaml python3-requests
+)
+
+apt_has_package() {
+	command -v apt-cache >/dev/null 2>&1 && apt-cache show "$1" >/dev/null 2>&1
+}
+
+select_runtime_packages() {
+	if [[ "$SELECTED_RUNTIME" == docker ]]; then
+		if apt_has_package docker-compose-v2; then
+			COMPOSE_PACKAGE='docker-compose-v2'
+		elif apt_has_package docker-compose-plugin; then
+			COMPOSE_PACKAGE='docker-compose-plugin'
+		elif apt_has_package docker-compose; then
+			# Some Debian/Ubuntu releases package Compose v1 as a standalone CLI.
+			# setup.sh detects this and reports the compatible command explicitly.
+			COMPOSE_PACKAGE='docker-compose'
+		else
+			warn 'No Compose package is visible in the current apt metadata; the real install resolves candidates after apt-get update, and Docker Engine will still be installed.'
+		fi
+		[[ -n "$COMPOSE_PACKAGE" ]] && RUNTIME_PACKAGES+=("$COMPOSE_PACKAGE")
+	elif [[ "$SELECTED_RUNTIME" == podman ]] && apt_has_package podman-compose; then
+		RUNTIME_PACKAGES+=(podman-compose)
+	fi
+	return 0
+}
+
+install_apt_packages() {
+	local -a all_packages=()
+	log "Selected container runtime: $SELECTED_RUNTIME (no second runtime will be installed by this script)."
+	if [[ $SKIP_VM -eq 0 ]]; then
+		log "VM provider available before installation: $SELECTED_HYPERVISOR"
+		[[ "$SELECTED_HYPERVISOR" == none ]] && log 'No provider found; QEMU is the only hypervisor family this installer will add.'
+	fi
+	if [[ $DRY_RUN -eq 1 ]]; then
+		select_runtime_packages
+		all_packages=("${CORE_PACKAGES[@]}" "${VM_PACKAGES[@]}" "${RUNTIME_PACKAGES[@]}")
+		print_command apt-get update
+		print_command apt-get install -y --no-install-recommends "${all_packages[@]}"
+		return 0
+	fi
+	run_as_root apt-get update
+	select_runtime_packages
+	all_packages=("${CORE_PACKAGES[@]}" "${VM_PACKAGES[@]}" "${RUNTIME_PACKAGES[@]}")
+	run_as_root apt-get install -y --no-install-recommends "${all_packages[@]}"
+}
+
+start_docker_service_if_possible() {
+	[[ "$SELECTED_RUNTIME" == docker && $DRY_RUN -eq 0 ]] || return 0
+	if command -v systemctl >/dev/null 2>&1 && [[ -d /run/systemd/system ]]; then
+		if ! run_as_root systemctl enable --now docker; then
+			warn 'Could not start Docker automatically. Start docker.service and verify the current user can access the daemon.'
+		fi
+	elif command -v service >/dev/null 2>&1; then
+		if ! run_as_root service docker start; then
+			warn 'Could not start Docker with the service command; start the daemon manually if needed.'
+		fi
+	fi
+}
+
+install_minilibx() {
+	[[ $SKIP_MLX -eq 0 ]] || { log 'MiniLibX installation skipped by request.'; return 0; }
+	local mlx_dir="$ROOT_DIR/mlx"
+	if [[ $DRY_RUN -eq 1 ]]; then
+		if [[ -d "$mlx_dir" ]]; then
+			log "Would build/update the existing MiniLibX checkout at $mlx_dir and install its library/header under /usr/local."
+		else
+			log "Would clone 42Paris/minilibx-linux into the git-ignored $mlx_dir, build it and install its library/header under /usr/local."
+		fi
+		return 0
+	fi
+	if [[ ! -d "$mlx_dir" ]]; then
+		git clone --depth 1 https://github.com/42Paris/minilibx-linux.git "$mlx_dir"
+	elif [[ ! -f "$mlx_dir/Makefile" || ! -f "$mlx_dir/configure" ]]; then
+		die "Found $mlx_dir, but it is not a MiniLibX checkout. Move it aside or pass --skip-mlx."
+	fi
+	make -C "$mlx_dir"
+	[[ -f "$mlx_dir/libmlx.a" ]] || die 'MiniLibX build did not produce libmlx.a.'
+	run_as_root install -D -m 0644 "$mlx_dir/libmlx.a" /usr/local/lib/libmlx.a
+	run_as_root install -D -m 0644 "$mlx_dir/mlx.h" /usr/local/include/mlx.h
+	if command -v ldconfig >/dev/null 2>&1; then
+		run_as_root ldconfig
+	fi
+	log 'MiniLibX is built in ./mlx (used by FdF/Fract-ol) and installed under /usr/local for the other X11 graphics projects.'
+}
+
+install_pipx_app() {
+	local app="$1"
+	local bin_dir="${PIPX_BIN_DIR:-$HOME/.local/bin}"
+	export PATH="$bin_dir:$PATH"
+	if command -v "$app" >/dev/null 2>&1 || [[ -x "$bin_dir/$app" ]]; then
+		log "Python CLI already available: $app"
+		return 0
+	fi
+	if [[ $DRY_RUN -eq 1 ]]; then
+		log "Would run: pipx install $app"
+		return 0
+	fi
+	command -v pipx >/dev/null 2>&1 || die 'pipx is missing after the apt package install.'
+	pipx install "$app"
+}
+
+install_python_venv_for_manifest() {
+	local requirement_file="$1"
+	local project_dir venv_dir
+	project_dir="$(dirname -- "$requirement_file")"
+	venv_dir="$project_dir/.venv"
+	if [[ $DRY_RUN -eq 1 ]]; then
+		log "Would create/update $venv_dir from ${requirement_file#"$ROOT_DIR"/}"
+		return 0
+	fi
+	if [[ ! -x "$venv_dir/bin/python" ]]; then
+		python3 -m venv "$venv_dir"
+	fi
+	"$venv_dir/bin/python" -m pip install --disable-pip-version-check --upgrade pip setuptools wheel
+	"$venv_dir/bin/python" -m pip install --disable-pip-version-check pytest coverage flake8 mypy
+	"$venv_dir/bin/python" -m pip install --disable-pip-version-check -r "$requirement_file"
+}
+
+install_python_project_extras() {
+	local project_dir="$1"
+	shift
+	local venv_dir="$project_dir/.venv"
+	if [[ $DRY_RUN -eq 1 ]]; then
+		log "Would create/update $venv_dir with Python extras: $*"
+		return 0
+	fi
+	if [[ ! -x "$venv_dir/bin/python" ]]; then
+		python3 -m venv "$venv_dir"
+	fi
+	"$venv_dir/bin/python" -m pip install --disable-pip-version-check --upgrade pip setuptools wheel
+	"$venv_dir/bin/python" -m pip install --disable-pip-version-check pytest coverage flake8 mypy "$@"
+}
+
+install_django_pool_environment() {
+	local django_root="$ROOT_DIR/django_pool"
+	local -a files=()
+	mapfile -d '' -t files < <(find "$django_root" -type f -name 'requirements*.txt' \
+		-not -path '*/.git/*' -not -path '*/.venv/*' -not -path '*/venv/*' -print0 | sort -z)
+	[[ ${#files[@]} -gt 0 ]] || return 0
+	if [[ $DRY_RUN -eq 1 ]]; then
+		log "Would create/update $django_root/.venv with all compatible Django pool requirements, requests and psycopg2-binary."
+		return 0
+	fi
+	local venv_dir="$django_root/.venv"
+	[[ -x "$venv_dir/bin/python" ]] || python3 -m venv "$venv_dir"
+	"$venv_dir/bin/python" -m pip install --disable-pip-version-check --upgrade pip setuptools wheel
+	"$venv_dir/bin/python" -m pip install --disable-pip-version-check pytest coverage flake8 mypy
+	local file
+	for file in "${files[@]}"; do
+		"$venv_dir/bin/python" -m pip install --disable-pip-version-check -r "$file"
+	done
+	"$venv_dir/bin/python" -m pip install --disable-pip-version-check requests psycopg2-binary
+}
+
+install_python_dependencies() {
+	local -a requirements=()
+	mapfile -d '' -t requirements < <(find "$ROOT_DIR" -type f -name 'requirements*.txt' \
+		-not -path '*/.git/*' -not -path '*/.venv/*' -not -path '*/venv/*' \
+		-not -path '*/node_modules/*' -not -path '*/.cache/*' -print0 | sort -z)
+	log "Found ${#requirements[@]} Python requirements file(s)."
+	local file
+	for file in "${requirements[@]}"; do
+		install_python_venv_for_manifest "$file"
+	done
+
+	# Static YAML suites in these two projects use PyYAML but have no
+	# requirements.txt of their own.
+	install_python_project_extras "$ROOT_DIR/inception" PyYAML
+	install_python_project_extras "$ROOT_DIR/ft_services" PyYAML
+	install_django_pool_environment
+
+	# Call Me Maybe uses a local path dependency (llm_sdk) and uv's source
+	# mapping, so use its declared uv workflow instead of pip -e. This installs
+	# the PyTorch/Transformers runtime but does not download model weights.
+	local call_me_maybe="$ROOT_DIR/call_me_maybe"
+	if [[ -f "$call_me_maybe/pyproject.toml" ]]; then
+		if [[ $DRY_RUN -eq 1 ]]; then
+			log "Would run uv sync --all-groups in $call_me_maybe (PyTorch/Transformers included)."
+		else
+			local uv_bin
+			uv_bin="$(command -v uv || true)"
+			[[ -n "$uv_bin" ]] || uv_bin="${PIPX_BIN_DIR:-$HOME/.local/bin}/uv"
+			[[ -x "$uv_bin" ]] || die 'uv is unavailable; pipx install uv did not produce an executable.'
+			UV_PROJECT_ENVIRONMENT="$call_me_maybe/.venv" "$uv_bin" sync --all-groups --project "$call_me_maybe"
+		fi
+	fi
+}
+
+install_kubernetes_tools() {
+	[[ $SKIP_KUBERNETES -eq 0 ]] || return 0
+	local architecture kubectl_version temp_dir kubectl_url minikube_url
+	case "$(dpkg --print-architecture 2>/dev/null || uname -m)" in
+		amd64|x86_64) architecture=amd64 ;;
+		arm64|aarch64) architecture=arm64 ;;
+		*) warn 'Skipping minikube/kubectl: unsupported architecture.'; return 0 ;;
+	esac
+	if [[ $DRY_RUN -eq 1 ]]; then
+		log "Would install minikube and kubectl for linux/$architecture under /usr/local/bin (official upstream releases)."
+		return 0
+	fi
+
+	temp_dir="$(mktemp -d)"
+	trap 'rm -rf -- "$temp_dir"' RETURN
+	if ! command -v minikube >/dev/null 2>&1; then
+		minikube_url="https://storage.googleapis.com/minikube/releases/latest/minikube-linux-${architecture}"
+		curl -fsSL "$minikube_url" -o "$temp_dir/minikube"
+		local expected actual
+		expected="$(curl -fsSL "${minikube_url}.sha256" | tr -d '[:space:]')"
+		actual="$(sha256sum "$temp_dir/minikube" | awk '{print $1}')"
+		[[ "$expected" == "$actual" ]] || die 'minikube SHA-256 verification failed.'
+		chmod 0755 "$temp_dir/minikube"
+		run_as_root install -m 0755 "$temp_dir/minikube" /usr/local/bin/minikube
+	else
+		log 'minikube is already installed; leaving it unchanged.'
+	fi
+
+	if ! command -v kubectl >/dev/null 2>&1; then
+		kubectl_version="$(curl -fsSL https://dl.k8s.io/release/stable.txt | tr -d '\r\n')"
+		[[ "$kubectl_version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([+-][[:alnum:].-]+)?$ ]] || die "Unexpected kubectl version string: $kubectl_version"
+		kubectl_url="https://dl.k8s.io/release/${kubectl_version}/bin/linux/${architecture}/kubectl"
+		curl -fsSL "$kubectl_url" -o "$temp_dir/kubectl"
+		local expected actual
+		expected="$(curl -fsSL "${kubectl_url}.sha256" | tr -d '[:space:]')"
+		actual="$(sha256sum "$temp_dir/kubectl" | awk '{print $1}')"
+		[[ "$expected" == "$actual" ]] || die 'kubectl SHA-256 verification failed.'
+		chmod 0755 "$temp_dir/kubectl"
+		run_as_root install -m 0755 "$temp_dir/kubectl" /usr/local/bin/kubectl
+	else
+		log 'kubectl is already installed; leaving it unchanged.'
+	fi
+}
+
+main() {
+	log "Host: ${PRETTY_NAME:-Debian/Ubuntu Linux}"
+	log "Hypervisor available before installation: $SELECTED_HYPERVISOR"
+	log "Container runtime selected for this run: $SELECTED_RUNTIME"
+	confirm_install
+	install_apt_packages
+	start_docker_service_if_possible
+	install_minilibx
+
+	if [[ $DRY_RUN -eq 1 ]]; then
+		log 'Python CLI plan: pipx install uv; pipx install norminette.'
+		if [[ $SKIP_PYTHON -eq 0 ]]; then
+			install_pipx_app uv
+			install_pipx_app norminette
+			install_python_dependencies
+		fi
+		install_kubernetes_tools
+		log 'Dry-run complete: no files, packages or services were changed.'
+		return 0
+	fi
+
+	if [[ $SKIP_PYTHON -eq 0 ]]; then
+		install_pipx_app uv
+		install_pipx_app norminette
+		install_python_dependencies
+	else
+		log 'Python project dependencies skipped by request.'
+	fi
+	install_kubernetes_tools
+
+	log 'Installation complete.'
+	log 'Project Python dependencies are isolated in each project .venv (activate the relevant one before running its Python commands).'
+	log 'Next: ./setup.sh --check; create the Born2beRoot VM with ./setup.sh --vm --iso /path/to/debian-12-amd64-netinst.iso.'
+}
+
+main

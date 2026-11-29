@@ -1,0 +1,691 @@
+#!/usr/bin/env bash
+# =============================================================================
+# run_all_test.sh — dépôt entier, testeurs existants appelés en isolation
+#
+# Les sélections --only / --skip / --enable ne changent aucun fichier de projet.
+# Chaque test tourne dans un sous-shell avec les options de compilation,
+# Make, Python, pytest et sanitizers héritées neutralisées. Elles retrouvent
+# automatiquement leur valeur dès la fin du sous-shell; l'environnement du
+# terminal appelant n'est jamais modifié.
+# =============================================================================
+
+set -uo pipefail
+
+if [[ "${BASH_SOURCE[0]}" != "$0" ]]; then
+	printf 'Erreur: exécutez ce script, ne le sourcez pas.\n' >&2
+	return 2 2>/dev/null || exit 2
+fi
+
+ROOT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+CALLER_DIR="$PWD"
+DRY_RUN=0
+FAIL_FAST=0
+STRICT_SKIPS=0
+VERBOSE=0
+WITH_VM=0
+WITH_QUARKUS=0
+WITH_EXTERNAL=0
+ONLY_SET=0
+ENABLE_ALL=0
+
+ONLY_IDS=()
+SKIP_IDS=()
+ENABLE_IDS=()
+
+KNOWN_IDS=(
+	born2beroot born2beroot-vm libft exam_rank02-libft minishell-libft
+	push_swap-libft so_long-libft so_long-libft-nested get_next_line ft_printf
+	minitalk piscine42 fdf fract-ol push_swap minishell philosophers pipex so_long codexion-build
+	codexion piscine_python piscine_python_reference a_maze_ing fly_in inception
+	ft_services ft_irc webserv django_pool exam_rank02 exam_rank_03 exam_rank_04
+	cub3d netpratice miniRT cpp_modules ft_containers exam_rank_05 exam_rank_06
+	ft_transcendence pacman agent_smith rag call_me_maybe the_answer_protocol
+	piscine_java quarkus-q00 quarkus-q01 quarkus-q02 quarkus-q03 quarkus-q04
+)
+
+PASS_COUNT=0
+FAIL_COUNT=0
+SKIP_COUNT=0
+PLAN_COUNT=0
+RUN_COUNT=0
+FAILED_IDS=()
+SKIPPED_IDS=()
+RUN_DIR=''
+
+if [[ -t 1 && -z "${NO_COLOR:-}" ]]; then
+	C_INFO=$'\033[36m'
+	C_OK=$'\033[32m'
+	C_WARN=$'\033[33m'
+	C_ERR=$'\033[31m'
+	C_DIM=$'\033[2m'
+	C_RESET=$'\033[0m'
+else
+	C_INFO=''; C_OK=''; C_WARN=''; C_ERR=''; C_DIM=''; C_RESET=''
+fi
+
+info() { printf '%b[run_all_test]%b %s\n' "$C_INFO" "$C_RESET" "$*"; }
+warn() { printf '%b[run_all_test] SKIP:%b %s\n' "$C_WARN" "$C_RESET" "$*"; }
+error() { printf '%b[run_all_test] ERROR:%b %s\n' "$C_ERR" "$C_RESET" "$*" >&2; }
+
+usage() {
+	cat <<'USAGE'
+Usage: ./run_all_test.sh [options]
+
+Lance séquentiellement les suites de tests connues du dépôt. Par défaut, aucun
+paquet n'est installé et aucun service n'est démarré. Les options --with-vm et
+--with-quarkus peuvent respectivement lancer une VM temporaire ou des Dev Services
+qui utilisent Docker/Podman. Les journaux sont conservés dans /tmp.
+
+Sélection (uniquement pour cette exécution; relancer sans filtre réactive tout):
+  --only LISTE          N'exécuter que ces identifiants (séparés par des virgules)
+  --skip LISTE          Désactiver temporairement ces identifiants
+  --enable LISTE        Réactiver ces identifiants malgré --skip; avec --only,
+                        les ajouter également à la sélection
+  --only all            Revenir à la sélection complète
+  --skip all            Désactiver toutes les suites
+  --enable all          Réactiver toutes les suites
+
+Options:
+  --with-vm             Ajouter les tests Born2BeRoot en VM émulée (longs)
+  --with-quarkus        Ajouter les tests Maven Q00 à Q04 (Q02/Q04 demandent
+                        un runtime de conteneurs opérationnel)
+  --with-external       Ajouter les testeurs externes si leurs chemins sont
+                        fournis par CODEXION_TESTER et PISCINE_PYTHON_TESTER
+  --dry-run             Afficher le plan sans lancer les tests ni créer de logs
+  --verbose             Afficher la sortie complète de chaque projet
+  --fail-fast           Arrêter après le premier échec
+  --strict-skips        Retourner un code non nul si au moins une suite est ignorée
+  --list                Lister les identifiants de suites
+  -h, --help            Afficher cette aide
+
+Exemples:
+  ./run_all_test.sh
+  ./run_all_test.sh --only ft_services,libft
+  ./run_all_test.sh --skip ft_printf,push_swap
+  ./run_all_test.sh --skip ft_services --enable ft_services
+  ./run_all_test.sh --with-vm --with-quarkus --dry-run
+
+Les tests sont toujours séquentiels. Les scripts de projet peuvent créer leurs
+binaires et fichiers de test ignorés par Git; aucun `clean` général n'est lancé.
+Les tests Born2BeRoot en VM, Maven/Dev Services et testeurs hors dépôt restent
+optionnels afin d'éviter de toucher à des services ou d'effectuer des téléchargements
+surprise. Les suites non disponibles sont signalées comme SKIP, pas comme PASS.
+USAGE
+}
+
+contains_id() {
+	local sought="$1" item
+	shift
+	for item in "$@"; do
+		[[ "$item" == "$sought" ]] && return 0
+	done
+	return 1
+}
+
+append_unique() {
+	local array_name="$1" value="$2" item
+	case "$array_name" in
+		ONLY_IDS)
+			for item in "${ONLY_IDS[@]}"; do [[ "$item" == "$value" ]] && return 0; done
+			ONLY_IDS+=("$value")
+			;;
+		SKIP_IDS)
+			for item in "${SKIP_IDS[@]}"; do [[ "$item" == "$value" ]] && return 0; done
+			SKIP_IDS+=("$value")
+			;;
+		ENABLE_IDS)
+			for item in "${ENABLE_IDS[@]}"; do [[ "$item" == "$value" ]] && return 0; done
+			ENABLE_IDS+=("$value")
+			;;
+	esac
+}
+
+parse_ids() {
+	local destination="$1" list="$2" item
+	local -a parsed=()
+	IFS=',' read -r -a parsed <<< "$list"
+	for item in "${parsed[@]}"; do
+		item="${item//[[:space:]]/}"
+		[[ -n "$item" ]] || continue
+		case "$destination:$item" in
+			only:all)
+				ONLY_SET=0
+				ONLY_IDS=()
+				;;
+			skip:all)
+				local known
+				for known in "${KNOWN_IDS[@]}"; do append_unique SKIP_IDS "$known"; done
+				;;
+			enable:all)
+				ENABLE_ALL=1
+				;;
+			only:*)
+				ONLY_SET=1
+				append_unique ONLY_IDS "$item"
+				;;
+			skip:*) append_unique SKIP_IDS "$item" ;;
+			enable:*) append_unique ENABLE_IDS "$item" ;;
+		esac
+	done
+}
+
+remove_skip_id() {
+	local remove="$1" item
+	local -a remaining=()
+	for item in "${SKIP_IDS[@]}"; do
+		[[ "$item" == "$remove" ]] || remaining+=("$item")
+	done
+	SKIP_IDS=("${remaining[@]}")
+}
+
+while (($#)); do
+	case "$1" in
+		--only|-o)
+			(($# >= 2)) || { error "$1 demande une liste."; exit 2; }
+			parse_ids only "$2"; shift
+			;;
+		--skip)
+			(($# >= 2)) || { error '--skip demande une liste.'; exit 2; }
+			parse_ids skip "$2"; shift
+			;;
+		--enable)
+			(($# >= 2)) || { error '--enable demande une liste.'; exit 2; }
+			parse_ids enable "$2"; shift
+			;;
+		--with-vm) WITH_VM=1 ;;
+		--with-quarkus) WITH_QUARKUS=1 ;;
+		--with-external) WITH_EXTERNAL=1 ;;
+		--dry-run) DRY_RUN=1 ;;
+		--verbose) VERBOSE=1 ;;
+		--fail-fast) FAIL_FAST=1 ;;
+		--strict-skips) STRICT_SKIPS=1 ;;
+		--list)
+			printf '%s\n' 'Suites disponibles:'
+			for id in "${KNOWN_IDS[@]}"; do
+				case "$id" in
+					born2beroot-vm) printf '  %-25s %s\n' "$id" '[optionnel: --with-vm]' ;;
+					codexion|piscine_python_reference) printf '  %-25s %s\n' "$id" '[optionnel: --with-external]' ;;
+					quarkus-*) printf '  %-25s %s\n' "$id" '[optionnel: --with-quarkus]' ;;
+					*) printf '  %s\n' "$id" ;;
+				esac
+			done
+			exit 0
+			;;
+		-h|--help) usage; exit 0 ;;
+		*) error "option inconnue: $1 (voir --help)."; exit 2 ;;
+	esac
+	shift
+done
+
+if ((ENABLE_ALL)); then
+	ONLY_SET=0
+	ONLY_IDS=()
+	SKIP_IDS=()
+fi
+for id in "${ENABLE_IDS[@]}"; do
+	remove_skip_id "$id"
+	if ((ONLY_SET)); then append_unique ONLY_IDS "$id"; fi
+done
+
+validate_ids() {
+	local id array_name="$1"
+	shift
+	for id in "$@"; do
+		contains_id "$id" "${KNOWN_IDS[@]}" || {
+			error "identifiant inconnu dans --$array_name: '$id' (voir --list)."
+			exit 2
+		}
+	done
+}
+validate_ids only "${ONLY_IDS[@]}"
+validate_ids skip "${SKIP_IDS[@]}"
+validate_ids enable "${ENABLE_IDS[@]}"
+
+is_selected() {
+	local id="$1"
+	((ONLY_SET == 0)) || contains_id "$id" "${ONLY_IDS[@]}"
+}
+
+begin_suite() {
+	local id="$1" label="$2"
+	is_selected "$id" || return 1
+	if contains_id "$id" "${SKIP_IDS[@]}"; then
+		SKIP_COUNT=$((SKIP_COUNT + 1))
+		SKIPPED_IDS+=("$id: --skip")
+		warn "$id — désactivé pour cette exécution (--skip)."
+		return 1
+	fi
+	if ((FAIL_FAST && FAIL_COUNT > 0)); then return 1; fi
+	printf '\n%b=== %s [%s] ===%b\n' "$C_INFO" "$label" "$id" "$C_RESET"
+	return 0
+}
+
+skip_suite() {
+	local id="$1" label="$2" reason="$3"
+	begin_suite "$id" "$label" || return 0
+	SKIP_COUNT=$((SKIP_COUNT + 1))
+	SKIPPED_IDS+=("$id: $reason")
+	warn "$label — $reason"
+}
+
+print_command() {
+	local cwd="$1"; shift
+	printf '  cd %q &&' "$cwd"
+	printf ' %q' "$@"
+	printf '\n'
+}
+
+reset_test_environment() {
+	# Ces variables sont seulement neutralisées dans le sous-processus courant.
+	# Ni `export` ni `unset` ne fuit vers le shell qui a appelé run_all_test.sh.
+	unset MAKE MAKEFLAGS MFLAGS GNUMAKEFLAGS MAKEOVERRIDES
+	unset PYTHON PYTHONPATH PYTHONHOME PYTHONSTARTUP PYTEST_ADDOPTS PYTEST_PLUGINS
+	unset CFLAGS CPPFLAGS CXXFLAGS LDFLAGS CC CXX
+	unset ASAN_OPTIONS UBSAN_OPTIONS LSAN_OPTIONS MSAN_OPTIONS
+	unset CONTAINER_ENGINE COMPOSE B2BR_IMAGE SOLONG_STATE SAMPLES QUICK
+	unset JAVA_TOOL_OPTIONS JDK_JAVA_OPTIONS MAVEN_OPTS MAVEN_ARGS
+	unset UV_PROJECT_ENVIRONMENT UV_CACHE_DIR BASH_ENV ENV
+	unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY
+	unset DJANGO_SETTINGS_MODULE
+	export LC_ALL=C
+	export PYTHONDONTWRITEBYTECODE=1
+}
+
+run_suite() {
+	local id="$1" label="$2" cwd="$3"
+	shift 3
+	local command_name="$1"
+	begin_suite "$id" "$label" || return 0
+
+	if [[ ! -d "$cwd" ]]; then
+		SKIP_COUNT=$((SKIP_COUNT + 1))
+		SKIPPED_IDS+=("$id: dossier absent")
+		warn "$label — dossier absent: $cwd"
+		return 0
+	fi
+	if ((DRY_RUN)); then
+		PLAN_COUNT=$((PLAN_COUNT + 1))
+		print_command "$cwd" "$@"
+		return 0
+	fi
+	if ! command -v "$command_name" >/dev/null 2>&1; then
+		SKIP_COUNT=$((SKIP_COUNT + 1))
+		SKIPPED_IDS+=("$id: commande absente ($command_name)")
+		warn "$label — commande absente: $command_name"
+		return 0
+	fi
+
+	local log_file="$RUN_DIR/logs/$id.log" start_time end_time elapsed rc
+	RUN_COUNT=$((RUN_COUNT + 1))
+	start_time=$SECONDS
+	if ((VERBOSE)); then
+		(
+			cd -- "$cwd" || exit 125
+			reset_test_environment
+			[[ ! -x .venv/bin/python ]] || PATH="$PWD/.venv/bin:$PATH"
+			"$@"
+		) 2>&1 | tee "$log_file"
+		rc=${PIPESTATUS[0]}
+	else
+		(
+			cd -- "$cwd" || exit 125
+			reset_test_environment
+			[[ ! -x .venv/bin/python ]] || PATH="$PWD/.venv/bin:$PATH"
+			"$@"
+		) >"$log_file" 2>&1
+		rc=$?
+	fi
+	end_time=$SECONDS
+	elapsed=$((end_time - start_time))
+	if ((rc == 0)); then
+		PASS_COUNT=$((PASS_COUNT + 1))
+		printf '%bPASS%b %s (%ss) — log: %s\n' "$C_OK" "$C_RESET" "$id" "$elapsed" "$log_file"
+	else
+		FAIL_COUNT=$((FAIL_COUNT + 1))
+		FAILED_IDS+=("$id (code $rc)")
+		printf '%bFAIL%b %s (code %s, %ss) — log: %s\n' "$C_ERR" "$C_RESET" "$id" "$rc" "$elapsed" "$log_file"
+		if ((!VERBOSE)); then
+			printf '%s\n' '  --- fin du journal ---'
+			tail -n 35 "$log_file" | sed 's/^/  /'
+			printf '%s\n' '  --- fin ---'
+		fi
+	fi
+}
+
+skip_if_dependency_missing() {
+	local id="$1" label="$2" cwd="$3" module="$4" reason="$5"
+	if ((DRY_RUN)); then return 1; fi
+	local python_bin=python3
+	[[ ! -x "$cwd/.venv/bin/python" ]] || python_bin="$cwd/.venv/bin/python"
+	if ! command -v "$python_bin" >/dev/null 2>&1 || \
+		! env -u PYTHONPATH -u PYTHONHOME "$python_bin" -c "import $module" >/dev/null 2>&1; then
+		skip_suite "$id" "$label" "$reason"
+		return 0
+	fi
+	return 1
+}
+
+ports_in_use() {
+	python3 - "$@" <<'PY'
+import socket
+import sys
+busy = []
+for value in sys.argv[1:]:
+    port = int(value)
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        sock.bind(("127.0.0.1", port))
+    except OSError:
+        busy.append(str(port))
+    finally:
+        sock.close()
+print(",".join(busy))
+PY
+}
+
+runtime_reachable() {
+	if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then return 0; fi
+	if command -v podman >/dev/null 2>&1 && podman info >/dev/null 2>&1; then return 0; fi
+	return 1
+}
+
+main() {
+	info "Dépôt: $ROOT_DIR"
+	if ((DRY_RUN)); then
+		info 'Mode dry-run: aucune suite ne sera lancée et aucun fichier temporaire ne sera créé.'
+	else
+		RUN_DIR="$(mktemp -d "/tmp/run_all_test.XXXXXX")" || {
+			error 'impossible de créer le dossier temporaire des journaux.'
+			return 2
+		}
+		mkdir -p "$RUN_DIR/logs" "$RUN_DIR/work"
+		# Les données temporaires VM/so_long sont dans ce sous-dossier unique;
+		# seules ces données à nous seront supprimées, jamais le dépôt.
+		trap '[[ -z "${RUN_DIR:-}" || ! -d "$RUN_DIR/work" ]] || rm -rf -- "$RUN_DIR/work"' EXIT
+	fi
+
+	# Projets C/C++ et systèmes.
+	run_suite born2beroot 'Born2BeRoot (contrôles statiques)' "$ROOT_DIR/born2beroot" \
+		bash tests/run_tests.sh --static
+	if ((WITH_VM)); then
+		if ((DRY_RUN)); then
+			run_suite born2beroot-vm 'Born2BeRoot (VM émulée, cas + communauté)' "$ROOT_DIR/born2beroot" bash tests/run_tests.sh --bonus --cases --community --image /tmp/run_all_test_vm
+			info 'Lors de l’exécution réelle, born2beroot/ est copié dans /tmp avant ces tests; son .vm-base du dépôt reste intact.'
+		elif command -v unshare >/dev/null 2>&1 && command -v tar >/dev/null 2>&1 && unshare --user --map-root-user true >/dev/null 2>&1; then
+			local b2br_copy="$RUN_DIR/work/born2beroot-project"
+			mkdir -p "$b2br_copy"
+			if tar -C "$ROOT_DIR/born2beroot" --exclude='./tests/.vm-base' --exclude='.git' -cf - . | tar -C "$b2br_copy" -xf -; then
+				run_suite born2beroot-vm 'Born2BeRoot (VM émulée, cas + communauté)' "$b2br_copy" env B2BR_IMAGE="$RUN_DIR/work/born2beroot-image" bash tests/run_tests.sh --bonus --cases --community --image "$RUN_DIR/work/born2beroot-image"
+			else
+				FAIL_COUNT=$((FAIL_COUNT + 1))
+				FAILED_IDS+=("born2beroot-vm (copie temporaire impossible)")
+				error 'copie temporaire de born2beroot impossible.'
+			fi
+		else
+			skip_suite born2beroot-vm 'Born2BeRoot (VM émulée, cas + communauté)' 'unshare ou tar indisponible; espaces de noms utilisateurs interdits par le noyau.'
+		fi
+	else
+		skip_suite born2beroot-vm 'Born2BeRoot (VM émulée, cas + communauté)' 'option désactivée; utiliser --with-vm.'
+	fi
+
+	run_suite libft 'Libft' "$ROOT_DIR/libft/tests" make test
+	run_suite exam_rank02-libft 'Exam Rank 02 / libft embarquée' "$ROOT_DIR/exam_rank02/libft/tests" make test
+	run_suite minishell-libft 'Minishell / libft embarquée' "$ROOT_DIR/minishell/libft/tests" make test
+	run_suite push_swap-libft 'Push_swap / libft embarquée' "$ROOT_DIR/push_swap/libft/tests" make test
+	run_suite so_long-libft 'so_long / libft' "$ROOT_DIR/so_long/libft/tests" make test
+	run_suite so_long-libft-nested 'so_long / libft imbriquée' "$ROOT_DIR/so_long/libft/libft/tests" make test
+	run_suite get_next_line 'get_next_line (strict + testeurs)' "$ROOT_DIR/get_next_line" \
+		bash run_tests.sh --strict
+	run_suite ft_printf 'ft_printf (avec testeur de référence)' "$ROOT_DIR/ft_printf" \
+		bash run_tests.sh --full
+	run_suite minitalk 'Minitalk' "$ROOT_DIR/minitalk" \
+		python3 tests/minitalk_full_test.py
+	run_suite piscine42 'Piscine 42' "$ROOT_DIR/piscine42" bash run_all_tests.sh
+	run_suite fdf 'FdF (tests headless)' "$ROOT_DIR/fdf" bash tests/run_tests.sh
+	run_suite fract-ol "Fract'ol (tests headless)" "$ROOT_DIR/fract-ol" bash tests/run_tests.sh
+	run_suite push_swap 'Push_swap (suite complète)' "$ROOT_DIR/push_swap" \
+		bash tests/run_tests.sh
+	run_suite minishell 'Minishell' "$ROOT_DIR/minishell" bash tests/run_tests.sh
+	run_suite philosophers 'Philosophers (mandatory + bonus)' "$ROOT_DIR/philosophers" \
+		python3 tests/test_philo.py
+	run_suite pipex 'Pipex (mandatory + bonus + mémoire + communauté)' "$ROOT_DIR/pipex" \
+		bash run_tests.sh
+	if ((DRY_RUN)); then
+		run_suite so_long 'so_long (toutes les couches)' "$ROOT_DIR/so_long" \
+			bash run_tests.sh
+	else
+		run_suite so_long 'so_long (toutes les couches)' "$ROOT_DIR/so_long" \
+			env SOLONG_STATE="$RUN_DIR/work/so_long" bash run_tests.sh
+	fi
+	run_suite codexion-build 'Codexion (compilation, aucun test local fourni)' "$ROOT_DIR/codexion" make all
+
+	# Suites Python/statique; les dépendances manquantes sont indiquées en SKIP.
+	if skip_if_dependency_missing piscine_python 'Piscine Python (suite maison)' \
+		"$ROOT_DIR/piscine_python" pytest 'pytest absent du Python système et de .venv.'; then :
+	else
+		run_suite piscine_python 'Piscine Python (suite maison)' "$ROOT_DIR/piscine_python" \
+			python3 run_tests.py
+	fi
+	if ((WITH_EXTERNAL)); then
+		if [[ -n "${PISCINE_PYTHON_TESTER:-}" ]]; then
+			local_python_reference
+		else
+			skip_suite piscine_python_reference 'Piscine Python (checker externe 00–08)' \
+				'PISCINE_PYTHON_TESTER ne pointe pas vers checker.py; définir la variable puis relancer avec --with-external.'
+		fi
+	else
+		skip_suite piscine_python_reference 'Piscine Python (checker externe 00–08)' \
+			'option désactivée; utiliser --with-external.'
+	fi
+	if skip_if_dependency_missing a_maze_ing 'A-Maze-ing' "$ROOT_DIR/a_maze_ing" \
+		pytest 'pytest absent du Python système et de .venv.'; then :
+	else
+		run_suite a_maze_ing 'A-Maze-ing' "$ROOT_DIR/a_maze_ing" \
+			python3 -m pytest tests/ -q
+	fi
+	if skip_if_dependency_missing fly_in 'Fly-In' "$ROOT_DIR/fly_in" \
+		pytest 'pytest absent du Python système et de .venv.'; then :
+	else
+		run_suite fly_in 'Fly-In' "$ROOT_DIR/fly_in" make test
+	fi
+	if skip_if_dependency_missing inception 'Inception (suite statique)' "$ROOT_DIR/inception" yaml \
+		'PyYAML absent du Python système et de .venv.'; then :
+	else
+		run_suite inception 'Inception (suite statique)' "$ROOT_DIR/inception" make test
+	fi
+	if skip_if_dependency_missing ft_services 'ft_services (suite statique)' "$ROOT_DIR/ft_services" yaml \
+		'PyYAML absent du Python système et de .venv.'; then :
+	else
+		run_suite ft_services 'ft_services (suite statique)' "$ROOT_DIR/ft_services" \
+			python3 tests/run_tests.py
+	fi
+	if ((DRY_RUN)); then
+		run_suite ft_irc 'ft_irc (statique + intégration sockets)' "$ROOT_DIR/ft_irc" \
+			bash -c 'make --no-print-directory && python3 tests/run_tests.py'
+	else
+		local -a irc_ports=()
+		local port busy_ports
+		for ((port=17001; port<=17030; port++)); do irc_ports+=("$port"); done
+		busy_ports="$(ports_in_use "${irc_ports[@]}")"
+		if [[ -n "$busy_ports" ]]; then
+			skip_suite ft_irc 'ft_irc (statique + intégration sockets)' \
+				"ports déjà utilisés: $busy_ports"
+		else
+			run_suite ft_irc 'ft_irc (statique + intégration sockets)' "$ROOT_DIR/ft_irc" \
+				bash -c 'make --no-print-directory && python3 tests/run_tests.py'
+		fi
+	fi
+	if ((DRY_RUN)); then
+		run_suite webserv 'Webserv (intégration HTTP)' "$ROOT_DIR/webserv" \
+			bash -c 'make --no-print-directory && python3 tests/run_tests.py'
+	else
+		busy_ports="$(ports_in_use 8080 8081)"
+		if [[ -n "$busy_ports" ]]; then
+			skip_suite webserv 'Webserv (intégration HTTP)' "$ROOT_DIR/webserv" \
+				"ports déjà utilisés: $busy_ports"
+		else
+			run_suite webserv 'Webserv (intégration HTTP)' "$ROOT_DIR/webserv" \
+				bash -c 'make --no-print-directory && python3 tests/run_tests.py'
+		fi
+	fi
+	run_suite django_pool 'Django Pool (checkers d00–d08)' "$ROOT_DIR/django_pool" \
+		python3 tests/run_all.py
+
+	run_suite exam_rank02 'Exam Rank 02' "$ROOT_DIR/exam_rank02" make test
+	run_suite exam_rank_03 'Exam Rank 03' "$ROOT_DIR/exam_rank_03" \
+		python3 tests/test_exam_rank_03.py
+	run_suite exam_rank_04 'Exam Rank 04 / microshell' "$ROOT_DIR/exam_rank_04" make test
+	run_suite cub3d 'Cub3d (tests headless)' "$ROOT_DIR/cub3d" bash tests/run_tests.sh
+	run_suite netpratice 'NetPratice' "$ROOT_DIR/netpratice" make test
+	run_suite miniRT 'MiniRT (tests headless)' "$ROOT_DIR/miniRT" bash tests/run_tests.sh
+	run_suite cpp_modules 'CPP Modules 00–09' "$ROOT_DIR/cpp_modules" \
+		python3 tests/test_cpp_modules.py
+	run_suite ft_containers 'FT_Containers (suite + testeurs du dépôt)' "$ROOT_DIR/ft_containers" \
+		make re
+	run_suite exam_rank_05 'Exam Rank 05' "$ROOT_DIR/exam_rank_05" \
+		python3 tests/run_tests.py
+	run_suite exam_rank_06 'Exam Rank 06' "$ROOT_DIR/exam_rank_06" \
+		python3 tests/run_tests.py
+	if skip_if_dependency_missing ft_transcendence 'FT_Transcendence (tests Django)' \
+		"$ROOT_DIR/ft_transcendence" django 'Django absent du Python système et de .venv.'; then :
+	else
+		run_suite ft_transcendence 'FT_Transcendence (tests Django)' "$ROOT_DIR/ft_transcendence" \
+			python3 tests/run_tests.py
+	fi
+	if skip_if_dependency_missing pacman 'Pacman' "$ROOT_DIR/pacman" \
+		pytest 'pytest absent du Python système et de .venv.'; then :
+	else
+		run_suite pacman 'Pacman' "$ROOT_DIR/pacman" python3 -m pytest tests/ -q
+	fi
+	if skip_if_dependency_missing agent_smith 'Agent Smith' "$ROOT_DIR/agent_smith" \
+		pytest 'pytest absent du Python système et de .venv.'; then :
+	else
+		run_suite agent_smith 'Agent Smith' "$ROOT_DIR/agent_smith" \
+			python3 -m pytest tests/ -q
+	fi
+	if skip_if_dependency_missing rag 'RAG' "$ROOT_DIR/rag" \
+		pytest 'pytest absent du Python système et de .venv.'; then :
+	else
+		run_suite rag 'RAG' "$ROOT_DIR/rag" python3 -m pytest tests/ -q
+	fi
+
+	if [[ -x "$ROOT_DIR/call_me_maybe/.venv/bin/python" ]]; then
+		if skip_if_dependency_missing call_me_maybe 'Call Me Maybe (venv existant, sans installation)' \
+			"$ROOT_DIR/call_me_maybe" pytest 'pytest absent du .venv de Call Me Maybe.'; then :
+		else
+			run_suite call_me_maybe 'Call Me Maybe (venv existant, sans installation)' \
+				"$ROOT_DIR/call_me_maybe" "$ROOT_DIR/call_me_maybe/.venv/bin/python" -m pytest -q
+		fi
+	else
+		skip_suite call_me_maybe 'Call Me Maybe' \
+			'aucun .venv de projet; pour éviter un téléchargement implicite, créer son environnement avant le runner.'
+	fi
+	if skip_if_dependency_missing the_answer_protocol 'The Answer Protocol' \
+		"$ROOT_DIR/the_answer_protocol" pytest 'pytest absent du Python système et de .venv.'; then :
+	else
+		run_suite the_answer_protocol 'The Answer Protocol' "$ROOT_DIR/the_answer_protocol" make test
+	fi
+	run_suite piscine_java 'Piscine Java (suite standard)' "$ROOT_DIR/piscine_java" \
+		python3 tests/run_tests.py
+
+	if ((WITH_QUARKUS)); then
+		if ! command -v mvn >/dev/null 2>&1; then
+			local qid
+			for qid in quarkus-q00 quarkus-q01 quarkus-q02 quarkus-q03 quarkus-q04; do
+				skip_suite "$qid" "Quarkus ${qid#quarkus-}" 'Maven (mvn) n’est pas installé.'
+			done
+		else
+			run_suite quarkus-q00 'Quarkus Q00-REST' "$ROOT_DIR" \
+				mvn -B -f piscine_java/quarkus/Q00-REST/pom.xml test
+			run_suite quarkus-q01 'Quarkus Q01-CDI' "$ROOT_DIR" \
+				mvn -B -f piscine_java/quarkus/Q01-CDI/pom.xml test
+			if runtime_reachable; then
+				run_suite quarkus-q02 'Quarkus Q02-Reactive (runtime requis)' "$ROOT_DIR" \
+					mvn -B -f piscine_java/quarkus/Q02-Reactive/pom.xml test
+			else
+				skip_suite quarkus-q02 'Quarkus Q02-Reactive' 'Docker/Podman joignable requis pour les services de test.'
+			fi
+			run_suite quarkus-q03 'Quarkus Q03-Mutiny' "$ROOT_DIR" \
+				mvn -B -f piscine_java/quarkus/Q03-Mutiny/pom.xml test
+			if runtime_reachable; then
+				run_suite quarkus-q04 'Quarkus Q04-Transactions (runtime requis)' "$ROOT_DIR" \
+					mvn -B -f piscine_java/quarkus/Q04-Transactions/pom.xml test
+			else
+				skip_suite quarkus-q04 'Quarkus Q04-Transactions' 'Docker/Podman joignable requis pour les services de test.'
+			fi
+		fi
+	else
+		local qid
+		for qid in quarkus-q00 quarkus-q01 quarkus-q02 quarkus-q03 quarkus-q04; do
+			skip_suite "$qid" "Quarkus ${qid#quarkus-}" 'option désactivée; utiliser --with-quarkus.'
+		done
+	fi
+
+	if ((WITH_EXTERNAL)); then
+		if [[ -n "${CODEXION_TESTER:-}" ]]; then
+			codexion_external
+		else
+			skip_suite codexion 'Codexion (testeur externe)' \
+				'CODEXION_TESTER ne pointe pas vers le script externe; le définir puis relancer avec --with-external.'
+		fi
+	else
+		skip_suite codexion 'Codexion (testeur externe)' 'option désactivée; utiliser --with-external.'
+	fi
+
+	if ((DRY_RUN)); then
+		printf '\n%bPlan: %d suite(s) sélectionnée(s). Aucun test exécuté.%b\n' \
+			"$C_INFO" "$PLAN_COUNT" "$C_RESET"
+		return 0
+	fi
+
+	printf '\n%b================ RÉSUMÉ ================%b\n' "$C_INFO" "$C_RESET"
+	printf '  Exécutées : %d\n  Réussies  : %d\n  Échouées  : %d\n  Ignorées  : %d\n' \
+		"$RUN_COUNT" "$PASS_COUNT" "$FAIL_COUNT" "$SKIP_COUNT"
+	if ((${#FAILED_IDS[@]})); then
+		printf '\nÉchecs:\n'
+		printf '  - %s\n' "${FAILED_IDS[@]}"
+	fi
+	if ((${#SKIPPED_IDS[@]})); then
+		printf '\nSuites ignorées:\n'
+		printf '  - %s\n' "${SKIPPED_IDS[@]}"
+	fi
+	printf '\nJournaux complets: %s/logs\n' "$RUN_DIR"
+	if ((FAIL_COUNT > 0)); then return 1; fi
+	if ((STRICT_SKIPS && SKIP_COUNT > 0)); then return 1; fi
+	return 0
+}
+
+local_python_reference() {
+	local tester="${PISCINE_PYTHON_TESTER:-}"
+	[[ -n "$tester" ]] || { skip_suite piscine_python_reference 'Piscine Python (checker externe 00–08)' 'PISCINE_PYTHON_TESTER absent.'; return 0; }
+	[[ "$tester" == /* ]] || tester="$CALLER_DIR/$tester"
+	if [[ -d "$tester" ]]; then tester="$tester/checker.py"; fi
+	if [[ ! -f "$tester" ]]; then
+		skip_suite piscine_python_reference 'Piscine Python (checker externe 00–08)' "checker introuvable: $tester"
+		return 0
+	fi
+	run_suite piscine_python_reference 'Piscine Python (checker externe 00–08)' "$ROOT_DIR" \
+		bash -c '
+			set -e
+			tester=$1
+			root=$2
+			for number in 0 1 2 3 4 5 6 7 8; do
+				module_dir=$(printf "%02d" "$number")
+				python3 "$tester" --student-dir "$root/module$module_dir" --module "$number"
+			done
+		' _ "$tester" "$ROOT_DIR/piscine_python"
+}
+
+codexion_external() {
+	local tester="${CODEXION_TESTER:-}"
+	[[ "$tester" == /* ]] || tester="$CALLER_DIR/$tester"
+	if [[ ! -f "$tester" ]]; then
+		skip_suite codexion 'Codexion (testeur externe)' \
+			'CODEXION_TESTER doit pointer vers un script externe existant.'
+		return 0
+	fi
+	run_suite codexion 'Codexion (testeur externe)' "$ROOT_DIR/codexion" \
+		bash -c 'set -e; make --no-print-directory; bash "$1" "$PWD" --no-valgrind' _ "$tester"
+}
+
+main
