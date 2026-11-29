@@ -76,7 +76,8 @@ for flags in flag_subsets(['-', '0']):
             fmt = "%" + flags + width + "c"
             add(fmt, 'c', val=v, w=w, mode=mode)
 
-# %% : a few literal / flagged forms (libc ignores width/precision for %)
+# %% : literal and flagged forms; the C harness supplies the reference explicitly
+# to avoid ASan's printf interceptor warning on nonstandard %5%-style formats.
 for fmt in ["%%", " %% ", "%%%%", "%% %% %%", "%5%", "%-5%", "%05%", "%.5%"]:
     add(fmt, '%')
 

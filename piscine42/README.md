@@ -109,7 +109,7 @@ cd piscine42
 ./run_all_tests.sh bsq rush01 rush02
 ```
 
-Each driver compiles the target exercise with `-Wall -Wextra -Werror`, compares outputs against reference expectations, cleans temporary artifacts, and exits non-zero on any failure.
+Each driver compiles the target exercise with `-Wall -Wextra -Werror`, compares outputs against reference expectations, cleans temporary artifacts, and exits non-zero on any failure. The runner reports per-driver progress, the pass percentage for executed checks, and any environment-dependent checks marked `SKIP`.
 
 ---
 ---
@@ -148,4 +148,4 @@ cd piscine42
 ./run_all_tests.sh bsq rush01     # Teste BSQ et Rush 01
 ```
 
-Chaque driver affiche `PASS` / `FAIL` et `run_all_tests.sh` retourne `0` uniquement si 100 % des suites exécutées sont au vert.
+Chaque driver affiche `PASS` / `FAIL`. `run_all_tests.sh` indique en direct la progression par driver, le pourcentage de contrôles réussis parmi ceux exécutés et le nombre de contrôles `SKIP` (dépendants de l'environnement). Il retourne `0` uniquement si toutes les suites exécutées sont au vert.

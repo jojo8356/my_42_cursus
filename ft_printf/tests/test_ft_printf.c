@@ -71,9 +71,42 @@ static int	call_fn(int (*fn)(const char *, ...), const t_case *c)
 	return (fn(c->fmt, (int)c->val));
 }
 
-/* Reference via snprintf (same argument dispatch, but into a buffer). */
+/* Resolve literal percent cases without passing extensions to ASan's printf. */
+static int	percent_reference(const char *fmt, char *buf)
+{
+	int	i;
+	int	len;
+
+	i = 0;
+	len = 0;
+	while (fmt[i])
+	{
+		if (fmt[i] != '%')
+			buf[len++] = fmt[i++];
+		else if (fmt[i + 1] == '%')
+		{
+			buf[len++] = '%';
+			i += 2;
+		}
+		else
+		{
+			i++;
+			while (fmt[i] && fmt[i] != '%')
+				i++;
+			if (fmt[i] == '%')
+				i++;
+			buf[len++] = '%';
+		}
+	}
+	buf[len] = '\0';
+	return (len);
+}
+
+/* Use explicit percent expectations; reference other conversions via snprintf. */
 static int	reference(const t_case *c, char *buf, int sz)
 {
+	if (c->conv == '%')
+		return (percent_reference(c->fmt, buf));
 	if (c->conv == 's')
 	{
 		if (c->mode == 3)

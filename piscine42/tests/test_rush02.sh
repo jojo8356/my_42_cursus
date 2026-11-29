@@ -101,9 +101,16 @@ fi
 
 # --- fuites memoire ---
 if command -v valgrind >/dev/null 2>&1; then
-	(cd "$D" && valgrind --error-exitcode=42 --leak-check=full ./rush-02 42 2>"$T/r02_vg.log" >/dev/null) \
-		|| { FAIL=$((FAIL + 1)); echo "  FAIL valgrind"; tail -5 "$T/r02_vg.log"; }
-	PASS=$((PASS + 1))
+	if (cd "$D" && valgrind --error-exitcode=42 --leak-check=full ./rush-02 42 \
+		2>"$T/r02_vg.log" >/dev/null); then
+		PASS=$((PASS + 1))
+	else
+		FAIL=$((FAIL + 1))
+		echo "  FAIL valgrind"
+		tail -5 "$T/r02_vg.log"
+	fi
+else
+	echo "  SKIP Valgrind indisponible : fuites memoire non verifiees"
 fi
 
 echo "Rush02 : $PASS reussi(s), $FAIL echec(s)"

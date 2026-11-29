@@ -291,6 +291,7 @@ suite_fingerprint() {
 	python3 - "$ROOT_DIR" "$id" "$cwd" "$@" <<'PY'
 import hashlib
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -329,11 +330,18 @@ def add_file(path, label):
             digest.update(block)
     digest.update(b'\0')
 
+def fingerprint_value(value):
+    # The VM project copy and disk image live under a random /tmp run directory.
+    # Normalize that path so an unchanged VM suite can reuse its cache entry.
+    if suite_id == 'born2beroot-vm':
+        return re.sub(r'/tmp/run_all_test\.[^/]+', '/tmp/run_all_test.<RUN>', value)
+    return value
+
 add_text('run_all_test_cache_v1')
 add_text(suite_id)
 add_text(str(root))
-add_text(str(cwd))
-add_text('\0'.join(command))
+add_text(fingerprint_value(str(cwd)))
+add_text('\0'.join(fingerprint_value(arg) for arg in command))
 runner = root / 'run_all_test.sh'
 if runner.is_file():
     add_file(runner, 'runner:' + str(runner))
@@ -464,7 +472,8 @@ positive_count = re.compile(
     r'|\b([1-9]\d*)\s+tests?\s+failed\b',
     re.IGNORECASE,
 )
-for line in text.splitlines():
+rejected = []
+for line_number, line in enumerate(text.splitlines(), start=1):
     skips = list(skip_marker.finditer(line))
     zero_skips = list(zero_skip.finditer(line))
     has_nonzero_skip = any(
@@ -472,10 +481,27 @@ for line in text.splitlines():
                 for count in zero_skips)
         for marker in skips
     )
-    if (severity_line.search(line) or warning_type.search(line)
-            or failure_line.search(line) or has_nonzero_skip
-            or positive_count.search(line)):
-        raise SystemExit(1)
+    reasons = []
+    if severity_line.search(line):
+        reasons.append('warning/error severity')
+    if warning_type.search(line):
+        reasons.append('Python warning type')
+    if failure_line.search(line):
+        reasons.append('failure marker')
+    if has_nonzero_skip:
+        reasons.append('skip marker')
+    if positive_count.search(line):
+        reasons.append('positive warning/error/failure/skip count')
+    if reasons:
+        rejected.append((line_number, ', '.join(reasons), line.strip()))
+
+if rejected:
+    for line_number, reason, line in rejected[:5]:
+        excerpt = line if len(line) <= 300 else line[:297] + '...'
+        print(f'  Cache refusé — ligne {line_number} ({reason}): {excerpt}', file=sys.stderr)
+    if len(rejected) > 5:
+        print(f'  ... {len(rejected) - 5} autre(s) ligne(s) correspondante(s).', file=sys.stderr)
+    raise SystemExit(1)
 raise SystemExit(0)
 PY
 }
@@ -598,7 +624,11 @@ run_suite() {
 	if [[ -n "$fingerprint" ]] && ((RERUN_ALL == 0 && VERBOSE == 0)); then
 		if cached_elapsed="$(cache_db check "$id" "$fingerprint" 0 2>/dev/null)"; then
 			CACHE_COUNT=$((CACHE_COUNT + 1))
-			info "CACHE HIT $id — réussite propre inchangée (dernier run: ${cached_elapsed}s)."
+			if [[ "$id" == "piscine42" ]]; then
+				info "CACHE HIT $id — dernière confirmation propre: 100% (suite inchangée; tests non relancés, dernier run: ${cached_elapsed}s)."
+			else
+				info "CACHE HIT $id — réussite propre inchangée (dernier run: ${cached_elapsed}s)."
+			fi
 			return 0
 		fi
 	fi
@@ -625,6 +655,15 @@ run_suite() {
 			[[ ! -x .venv/bin/python ]] || PATH="$PWD/.venv/bin:$PATH"
 			"$@"
 		) 2>&1 | tee "$log_file" | grep --line-buffered '^FTPRINTF_PROGRESS:'
+		rc=${PIPESTATUS[0]}
+	elif [[ "$id" == "piscine42" ]]; then
+		# Relay per-driver confirmation percentages without flooding the terminal.
+		(
+			cd -- "$cwd" || exit 125
+			reset_test_environment
+			[[ ! -x .venv/bin/python ]] || PATH="$PWD/.venv/bin:$PATH"
+			"$@"
+		) 2>&1 | tee "$log_file" | grep --line-buffered '^PISCINE42_PROGRESS:'
 		rc=${PIPESTATUS[0]}
 	else
 		(
