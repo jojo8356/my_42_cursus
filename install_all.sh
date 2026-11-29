@@ -331,17 +331,35 @@ install_minilibx() {
 install_pipx_app() {
 	local app="$1"
 	local bin_dir="${PIPX_BIN_DIR:-$HOME/.local/bin}"
+	local app_path="$bin_dir/$app"
+	local backup_path
+
+	# A stale ~/.local/bin launcher can remain after its Python module has been
+	# removed. Check that the CLI actually runs; command -v alone is not enough.
 	export PATH="$bin_dir:$PATH"
-	if command -v "$app" >/dev/null 2>&1 || [[ -x "$bin_dir/$app" ]]; then
+	if command -v "$app" >/dev/null 2>&1 && "$app" --version >/dev/null 2>&1; then
 		log "Python CLI already available: $app"
 		return 0
 	fi
+	if command -v "$app" >/dev/null 2>&1 || [[ -e "$app_path" || -L "$app_path" ]]; then
+		warn "$app command exists but is not usable; reinstalling it with pipx."
+	fi
 	if [[ $DRY_RUN -eq 1 ]]; then
-		log "Would run: pipx install $app"
+		if [[ -e "$app_path" || -L "$app_path" ]]; then
+			log "Would move the broken launcher $app_path aside before reinstalling."
+		fi
+		log "Would run: pipx install --force $app"
 		return 0
 	fi
 	command -v pipx >/dev/null 2>&1 || die 'pipx is missing after the apt package install.'
-	pipx install "$app"
+	if [[ -e "$app_path" || -L "$app_path" ]] && ! "$app_path" --version >/dev/null 2>&1; then
+		backup_path="$app_path.broken.$(date +%Y%m%d%H%M%S).$$"
+		mv -- "$app_path" "$backup_path"
+		warn "Saved the unusable $app launcher as $backup_path."
+	fi
+	pipx install --force "$app"
+	"$app" --version >/dev/null 2>&1 || die "pipx installed $app, but its command still cannot run; check PATH and the pipx installation."
+	log "Python CLI installed/repaired with pipx: $app"
 }
 
 install_python_venv_for_manifest() {

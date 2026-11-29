@@ -18,8 +18,13 @@ stage_progress 1 "Norminette: démarrage"
 echo " 1. Norminette"
 echo "============================================================"
 if command -v norminette >/dev/null 2>&1; then
-    norminette src include
-    stage_progress 1 "Norminette: terminée"
+    if norminette --version >/dev/null 2>&1; then
+        norminette src include
+        stage_progress 1 "Norminette: terminée"
+    else
+        echo "norminette command found but broken -> skipped (reinstall with: python3 -m pip install --user --upgrade norminette)"
+        stage_progress 1 "Norminette: ignorée (installation cassée)"
+    fi
 else
     echo "norminette not installed -> skipped (pip install norminette)"
     stage_progress 1 "Norminette: ignorée (non installée)"
