@@ -418,9 +418,11 @@ main() {
 			info 'Lors de l’exécution réelle, born2beroot/ est copié dans /tmp avant ces tests; son .vm-base du dépôt reste intact.'
 		elif command -v unshare >/dev/null 2>&1 && command -v tar >/dev/null 2>&1 && unshare --user --map-root-user true >/dev/null 2>&1; then
 			local b2br_copy="$RUN_DIR/work/born2beroot-project"
+			local b2br_verbose_args=()
+			if ((VERBOSE)); then b2br_verbose_args+=(--verbose); fi
 			mkdir -p "$b2br_copy"
 			if tar -C "$ROOT_DIR/born2beroot" --exclude='./tests/.vm-base' --exclude='.git' -cf - . | tar -C "$b2br_copy" -xf -; then
-				run_suite born2beroot-vm 'Born2BeRoot (VM émulée, cas + communauté)' "$b2br_copy" env B2BR_IMAGE="$RUN_DIR/work/born2beroot-image" bash tests/run_tests.sh --bonus --cases --community --image "$RUN_DIR/work/born2beroot-image"
+				run_suite born2beroot-vm 'Born2BeRoot (VM émulée, cas + communauté)' "$b2br_copy" env B2BR_IMAGE="$RUN_DIR/work/born2beroot-image" bash tests/run_tests.sh --bonus --cases --community --image "$RUN_DIR/work/born2beroot-image" "${b2br_verbose_args[@]}"
 			else
 				FAIL_COUNT=$((FAIL_COUNT + 1))
 				FAILED_IDS+=("born2beroot-vm (copie temporaire impossible)")

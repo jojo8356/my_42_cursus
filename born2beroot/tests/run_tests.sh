@@ -168,11 +168,14 @@ if [ "$RUN_COMMUNITY" = "1" ]; then
 		# so they only make sense on a machine that has it.
 		verdict skip "community testers" "requires --bonus (they check the bonus services)"
 	else
-	out=$(B2BR_IMAGE="$IMAGE" bash "$B2BR_DIR/tests/run_community.sh" \
-		$([ "$BONUS" = 1 ] && echo --bonus) 2>&1)
+		community_flags=()
+		if [ "$BONUS" = "1" ]; then community_flags+=(--bonus); fi
+		if [ "$VERBOSE" = "1" ]; then community_flags+=(--verbose); fi
+		out=$(B2BR_IMAGE="$IMAGE" bash "$B2BR_DIR/tests/run_community.sh" \
+			"${community_flags[@]}" 2>&1)
 	rc=$?
 	[ "$VERBOSE" = "1" ] && printf '%s\n' "$out"
-	printf '%s\n' "$out" | grep -E '^  (PASS|FAIL|SKIP)' | sed 's/^\s*/  /'
+	printf '%s\n' "$out" | sed 's/\x1b\[[0-9;]*m//g' | grep -E '^  (PASS|FAIL|SKIP)' | sed 's/^\s*/  /'
 	tail=$(printf '%s\n' "$out" | grep -E 'Community testers:' | tail -1)
 	if [ "$rc" -eq 0 ]; then verdict ok "community testers" "$(printf '%s' "$tail" | sed 's/^ *//')"
 	else verdict ko "community testers" "$(printf '%s' "$tail" | sed 's/^ *//')"; fi
