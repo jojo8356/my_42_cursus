@@ -115,15 +115,21 @@ if [ "$RUN_CASES" = "1" ] || [ "$RUN_COMMUNITY" = "1" ]; then
 		verdict ok "image" "$IMAGE (reused)"
 	else
 		rm -rf "$IMAGE"
+		PROVISION_LOG="/tmp/b2br-prov.$$"
 		if bash "$B2BR_DIR/tests/vm.sh" --snapshot "$IMAGE" -- \
 			"bash /opt/born2beroot/scripts/setup.sh $([ "$BONUS" = 1 ] && echo --bonus)" \
-			> /tmp/b2br-prov.$$ 2>&1; then
+			> "$PROVISION_LOG" 2>&1; then
 			verdict ok "image" "$IMAGE (setup.sh $([ "$BONUS" = 1 ] && echo --bonus))"
+			rm -f "$PROVISION_LOG"
 		else
-			verdict ko "image" "setup.sh failed — see /tmp/b2br-prov.$$"
-			grep -E '\[FAIL\]' /tmp/b2br-prov.$$ | head -5 | sed 's/^/       /'
+			verdict ko "image" "setup.sh failed — provisioning log: $PROVISION_LOG"
+			if [ "$VERBOSE" = "1" ]; then
+				sed 's/^/       /' "$PROVISION_LOG"
+			else
+				tail -n 60 "$PROVISION_LOG" | sed 's/^/       /'
+				printf '       Full provisioning log retained at %s\n' "$PROVISION_LOG"
+			fi
 		fi
-		rm -f /tmp/b2br-prov.$$
 	fi
 fi
 
