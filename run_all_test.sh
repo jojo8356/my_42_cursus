@@ -18,7 +18,10 @@ fi
 
 ROOT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 CALLER_DIR="$PWD"
+CACHE_VERSION=1
+CACHE_FILE="${XDG_CACHE_HOME:-${HOME:-$ROOT_DIR}/.cache}/my_42_cursus/run_all_test.json"
 DRY_RUN=0
+RERUN_ALL=0
 FAIL_FAST=0
 STRICT_SKIPS=0
 VERBOSE=0
@@ -46,6 +49,7 @@ KNOWN_IDS=(
 PASS_COUNT=0
 FAIL_COUNT=0
 SKIP_COUNT=0
+CACHE_COUNT=0
 PLAN_COUNT=0
 RUN_COUNT=0
 FAILED_IDS=()
@@ -91,8 +95,9 @@ Options:
                         un runtime de conteneurs opérationnel)
   --with-external       Ajouter les testeurs externes si leurs chemins sont
                         fournis par CODEXION_TESTER et PISCINE_PYTHON_TESTER
-  --dry-run             Afficher le plan sans lancer les tests ni créer de logs
-  --verbose             Afficher la sortie complète de chaque projet
+  --dry-run             Afficher le plan sans lancer les tests ni toucher au cache
+  --verbose             Afficher la sortie complète de chaque projet (force la relance)
+  --rerun-all           Relancer même les suites déjà validées proprement en cache
   --fail-fast           Arrêter après le premier échec
   --strict-skips        Retourner un code non nul si au moins une suite est ignorée
   --list                Lister les identifiants de suites
@@ -110,6 +115,10 @@ binaires et fichiers de test ignorés par Git; aucun `clean` général n'est lan
 Les tests Born2BeRoot en VM, Maven/Dev Services et testeurs hors dépôt restent
 optionnels afin d'éviter de toucher à des services ou d'effectuer des téléchargements
 surprise. Les suites non disponibles sont signalées comme SKIP, pas comme PASS.
+Une suite réussie sans avertissement, erreur ni skip est mémorisée dans le
+cache JSON (~/.cache/my_42_cursus/run_all_test.json, ou
+$XDG_CACHE_HOME/my_42_cursus/run_all_test.json) si ses fichiers et sa commande
+restent inchangés. Utiliser --rerun-all pour forcer une nouvelle exécution.
 USAGE
 }
 
@@ -197,6 +206,7 @@ while (($#)); do
 		--with-external) WITH_EXTERNAL=1 ;;
 		--dry-run) DRY_RUN=1 ;;
 		--verbose) VERBOSE=1 ;;
+		--rerun-all) RERUN_ALL=1 ;;
 		--fail-fast) FAIL_FAST=1 ;;
 		--strict-skips) STRICT_SKIPS=1 ;;
 		--list)
@@ -275,6 +285,266 @@ print_command() {
 	printf '\n'
 }
 
+suite_fingerprint() {
+	local id="$1" cwd="$2"
+	shift 2
+	python3 - "$ROOT_DIR" "$id" "$cwd" "$@" <<'PY'
+import hashlib
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+root = Path(sys.argv[1]).resolve()
+suite_id = sys.argv[2]
+cwd = Path(sys.argv[3]).resolve()
+command = sys.argv[4:]
+if not cwd.is_dir():
+    raise SystemExit(2)
+
+ignored_dirs = {
+    '.git', '.venv', 'venv', '__pycache__', '.pytest_cache', '.mypy_cache',
+    '.ruff_cache', '.nox', '.tox', '.cache', 'node_modules', '.next', '.nuxt',
+    '.svelte-kit', '.turbo', '.parcel-cache', '.gradle', '.idea', 'target',
+    'build', 'dist', 'out', 'coverage', 'obj', '.vm-base',
+}
+ignored_suffixes = {
+    '.o', '.a', '.so', '.dylib', '.dll', '.class', '.pyc', '.pyo', '.log',
+    '.gcda', '.gcno', '.profraw', '.profdata', '.tmp', '.swp',
+}
+digest = hashlib.sha256()
+
+def add_text(value):
+    digest.update(value.encode('utf-8', errors='surrogateescape'))
+    digest.update(b'\0')
+
+def add_file(path, label):
+    add_text(label)
+    add_text('mode:' + oct(path.stat().st_mode & 0o777))
+    with path.open('rb') as source:
+        while True:
+            block = source.read(1024 * 1024)
+            if not block:
+                break
+            digest.update(block)
+    digest.update(b'\0')
+
+add_text('run_all_test_cache_v1')
+add_text(suite_id)
+add_text(str(root))
+add_text(str(cwd))
+add_text('\0'.join(command))
+runner = root / 'run_all_test.sh'
+if runner.is_file():
+    add_file(runner, 'runner:' + str(runner))
+
+scope = cwd
+for index, arg in enumerate(command[:-1]):
+    if arg in ('-f', '--file'):
+        candidate = Path(command[index + 1])
+        if not candidate.is_absolute():
+            candidate = cwd / candidate
+        if candidate.is_file():
+            scope = candidate.resolve().parent
+            break
+if scope.name.lower() == 'tests':
+    scope = scope.parent
+
+file_entries = []
+try:
+    scope_rel = scope.relative_to(root)
+    pathspec = str(scope_rel) if str(scope_rel) != '.' else '.'
+    listing = subprocess.run(
+        ['git', '-C', str(root), 'ls-files', '-z', '--cached', '--others',
+         '--exclude-standard', '--', pathspec],
+        check=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+    ).stdout
+    for raw_path in listing.split(b'\0'):
+        if not raw_path:
+            continue
+        repo_rel = Path(os.fsdecode(raw_path))
+        try:
+            relative = repo_rel.relative_to(scope_rel)
+        except ValueError:
+            continue
+        if any(part in ignored_dirs or part.endswith('.dSYM') for part in repo_rel.parts):
+            continue
+        if repo_rel.suffix.lower() in ignored_suffixes or repo_rel.name.startswith('bin_test_'):
+            continue
+        file_entries.append((root / repo_rel, relative))
+except (ValueError, subprocess.CalledProcessError):
+    # Temporary/external test projects are not in this repository's Git index.
+    for directory, dirs, files in os.walk(scope, topdown=True, followlinks=False):
+        base = Path(directory)
+        kept_dirs = []
+        for name in sorted(dirs):
+            child = base / name
+            if name in ignored_dirs or name.endswith('.dSYM'):
+                continue
+            if child.is_symlink():
+                file_entries.append((child, child.relative_to(scope)))
+                continue
+            kept_dirs.append(name)
+        dirs[:] = kept_dirs
+        for name in sorted(files):
+            path = base / name
+            if path.suffix.lower() not in ignored_suffixes and not name.startswith('bin_test_'):
+                file_entries.append((path, path.relative_to(scope)))
+
+for path, relative in sorted(file_entries, key=lambda item: str(item[1])):
+    label = str(relative)
+    if path.is_symlink():
+        add_text('link:' + label)
+        add_text(os.readlink(path))
+    elif path.is_file():
+        add_file(path, 'file:' + label)
+    elif path.is_dir():
+        try:
+            revision = subprocess.run(
+                ['git', '-C', str(path), 'rev-parse', 'HEAD'], check=True,
+                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+            ).stdout.strip()
+        except subprocess.CalledProcessError:
+            add_text('directory:' + label)
+        else:
+            add_text('submodule:' + label)
+            add_text(revision)
+    else:
+        add_text('missing:' + label)
+
+# External tester scripts passed as arguments are part of the result too.
+for arg in command:
+    candidate = Path(arg)
+    if not candidate.is_absolute():
+        candidate = cwd / candidate
+    if not candidate.is_file():
+        continue
+    resolved = candidate.resolve()
+    try:
+        resolved.relative_to(scope)
+    except ValueError:
+        add_file(resolved, 'external:' + str(resolved))
+
+print(digest.hexdigest())
+PY
+}
+
+cache_log_is_clean() {
+	local log_file="$1"
+	python3 - "$log_file" <<'PY'
+import re
+import sys
+from pathlib import Path
+
+text = Path(sys.argv[1]).read_text(encoding='utf-8', errors='replace')
+text = re.sub(r'\x1b\[[0-?]*[ -/]*[@-~]', '', text)
+severity_line = re.compile(
+    r'^\s*\[(?:warn(?:ing)?|error|fatal)\]\s*'
+    r'|^\s*(?:warn(?:ing)?|error|fatal)\b'
+    r'|\b(?:warn(?:ing)?|error|fatal)\s*:'
+    r'|^\s*warnings?\s+summary\b'
+    r'|^\s*(?:npm|yarn|pnpm)\s+(?:warn(?:ing)?|error)\b',
+    re.IGNORECASE,
+)
+warning_type = re.compile(r'\b[A-Za-z_][A-Za-z0-9_]*Warning\b')
+failure_line = re.compile(
+    r'^\s*\[(?:fail(?:ed|ure)?)\]\s*'
+    r'|^\s*(?:fail(?:ed|ure)?)\b',
+    re.IGNORECASE,
+)
+skip_marker = re.compile(r'\b(?:skip(?:ped)?|ignor(?:ed|e|ee|é|ée))\b', re.IGNORECASE)
+zero_skip = re.compile(
+    r'\b0\s+(?:skip(?:ped)?|skips)\b'
+    r'|\b(?:skip(?:ped)?|skips)\s*[:=]?\s*0\b',
+    re.IGNORECASE,
+)
+positive_count = re.compile(
+    r'\b(?:warnings?|errors?|failed|failures?)\s*[:=]?\s*([1-9]\d*)\b'
+    r'|\b([1-9]\d*)\s+(?:warnings?|errors?|failures?|skips?|failed)\b'
+    r'|\b([1-9]\d*)\s+tests?\s+failed\b',
+    re.IGNORECASE,
+)
+for line in text.splitlines():
+    skips = list(skip_marker.finditer(line))
+    zero_skips = list(zero_skip.finditer(line))
+    has_nonzero_skip = any(
+        not any(count.start() <= marker.start() and marker.end() <= count.end()
+                for count in zero_skips)
+        for marker in skips
+    )
+    if (severity_line.search(line) or warning_type.search(line)
+            or failure_line.search(line) or has_nonzero_skip
+            or positive_count.search(line)):
+        raise SystemExit(1)
+raise SystemExit(0)
+PY
+}
+
+cache_db() {
+	local action="$1" id="$2" fingerprint="$3" duration="${4:-0}"
+	shift 4
+	python3 - "$CACHE_FILE" "$CACHE_VERSION" "$action" "$id" \
+		"$fingerprint" "$duration" "$@" <<'PY'
+import json
+import os
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+cache_path = Path(sys.argv[1])
+version = int(sys.argv[2])
+action = sys.argv[3]
+suite_id = sys.argv[4]
+fingerprint = sys.argv[5]
+duration = int(sys.argv[6])
+command = sys.argv[7:]
+
+def empty_cache():
+    return {'version': version, 'suites': {}}
+
+def load_cache():
+    try:
+        data = json.loads(cache_path.read_text(encoding='utf-8'))
+    except (OSError, json.JSONDecodeError):
+        return empty_cache()
+    if not isinstance(data, dict) or data.get('version') != version:
+        return empty_cache()
+    if not isinstance(data.get('suites'), dict):
+        return empty_cache()
+    return data
+
+def save_cache(data):
+    cache_path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = cache_path.with_name(cache_path.name + f'.tmp.{os.getpid()}')
+    temporary.write_text(json.dumps(data, indent=2, sort_keys=True) + '\n', encoding='utf-8')
+    os.replace(temporary, cache_path)
+
+cache = load_cache()
+if action == 'check':
+    entry = cache['suites'].get(suite_id, {})
+    if isinstance(entry, dict) and entry.get('fingerprint') == fingerprint and entry.get('clean') is True:
+        print(entry.get('duration_seconds', 0))
+        raise SystemExit(0)
+    raise SystemExit(1)
+if action == 'remove':
+    if suite_id in cache['suites']:
+        del cache['suites'][suite_id]
+        save_cache(cache)
+    raise SystemExit(0)
+if action == 'store':
+    cache['suites'][suite_id] = {
+        'fingerprint': fingerprint,
+        'command': command,
+        'clean': True,
+        'duration_seconds': duration,
+        'passed_at': datetime.now(timezone.utc).isoformat(timespec='seconds'),
+    }
+    save_cache(cache)
+    raise SystemExit(0)
+raise SystemExit(2)
+PY
+}
+
 reset_test_environment() {
 	# Ces variables sont seulement neutralisées dans le sous-processus courant.
 	# Ni `export` ni `unset` ne fuit vers le shell qui a appelé run_all_test.sh.
@@ -300,6 +570,7 @@ run_suite() {
 	local id="$1" label="$2" cwd="$3"
 	shift 3
 	local command_name="$1"
+	local fingerprint='' cached_elapsed='' post_fingerprint=''
 	begin_suite "$id" "$label" || return 0
 
 	if [[ ! -d "$cwd" ]]; then
@@ -318,6 +589,21 @@ run_suite() {
 		SKIPPED_IDS+=("$id: commande absente ($command_name)")
 		warn "$label — commande absente: $command_name"
 		return 0
+	fi
+
+	if ! fingerprint="$(suite_fingerprint "$id" "$cwd" "$@" 2>/dev/null)"; then
+		warn "$label — empreinte impossible; la suite sera exécutée sans cache."
+		fingerprint=''
+	fi
+	if [[ -n "$fingerprint" ]] && ((RERUN_ALL == 0 && VERBOSE == 0)); then
+		if cached_elapsed="$(cache_db check "$id" "$fingerprint" 0 2>/dev/null)"; then
+			CACHE_COUNT=$((CACHE_COUNT + 1))
+			info "CACHE HIT $id — réussite propre inchangée (dernier run: ${cached_elapsed}s)."
+			return 0
+		fi
+	fi
+	if [[ -n "$fingerprint" ]] && ! cache_db remove "$id" "$fingerprint" 0 >/dev/null 2>&1; then
+		warn "$label — impossible d'invalider son entrée de cache; la suite sera exécutée."
 	fi
 
 	local log_file="$RUN_DIR/logs/$id.log" start_time end_time elapsed rc
@@ -354,6 +640,19 @@ run_suite() {
 	if ((rc == 0)); then
 		PASS_COUNT=$((PASS_COUNT + 1))
 		printf '%bPASS%b %s (%ss) — log: %s\n' "$C_OK" "$C_RESET" "$id" "$elapsed" "$log_file"
+		if [[ -n "$fingerprint" ]]; then
+			if ! cache_log_is_clean "$log_file"; then
+				info "$id — réussite non mise en cache: avertissement, erreur, échec ou skip détecté."
+			elif ! post_fingerprint="$(suite_fingerprint "$id" "$cwd" "$@" 2>/dev/null)"; then
+				warn "$id — empreinte finale impossible; résultat non mis en cache."
+			elif [[ "$post_fingerprint" != "$fingerprint" ]]; then
+				info "$id — fichiers modifiés pendant les tests; résultat non mis en cache."
+			elif ! cache_db store "$id" "$fingerprint" "$elapsed" "$@" >/dev/null 2>&1; then
+				warn "$id — impossible d'enregistrer la réussite dans le cache JSON."
+			else
+				info "$id — réussite propre enregistrée dans le cache JSON."
+			fi
+		fi
 	else
 		FAIL_COUNT=$((FAIL_COUNT + 1))
 		FAILED_IDS+=("$id (code $rc)")
@@ -406,8 +705,12 @@ runtime_reachable() {
 main() {
 	info "Dépôt: $ROOT_DIR"
 	if ((DRY_RUN)); then
-		info 'Mode dry-run: aucune suite ne sera lancée et aucun fichier temporaire ne sera créé.'
+		info 'Mode dry-run: aucune suite ne sera lancée et aucun fichier temporaire ou cache ne sera créé.'
 	else
+		info "Cache JSON des réussites propres: $CACHE_FILE"
+		if ((RERUN_ALL)); then
+			info 'Option --rerun-all active: les suites en cache seront relancées.'
+		fi
 		RUN_DIR="$(mktemp -d "/tmp/run_all_test.XXXXXX")" || {
 			error 'impossible de créer le dossier temporaire des journaux.'
 			return 2
@@ -655,8 +958,8 @@ main() {
 	fi
 
 	printf '\n%b================ RÉSUMÉ ================%b\n' "$C_INFO" "$C_RESET"
-	printf '  Exécutées : %d\n  Réussies  : %d\n  Échouées  : %d\n  Ignorées  : %d\n' \
-		"$RUN_COUNT" "$PASS_COUNT" "$FAIL_COUNT" "$SKIP_COUNT"
+	printf '  Exécutées : %d\n  Réussies  : %d\n  Échouées  : %d\n  Ignorées  : %d\n  Cache hits: %d\n' \
+		"$RUN_COUNT" "$PASS_COUNT" "$FAIL_COUNT" "$SKIP_COUNT" "$CACHE_COUNT"
 	if ((${#FAILED_IDS[@]})); then
 		printf '\nÉchecs:\n'
 		printf '  - %s\n' "${FAILED_IDS[@]}"
