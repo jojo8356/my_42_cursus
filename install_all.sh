@@ -31,8 +31,10 @@ Usage: ./install_all.sh [options]
 
 Install host packages and project dependencies on Debian/Ubuntu Linux.
 Run as your normal user; sudo is used only for apt, services and /usr/local/bin.
-Before installation, the script asks whether root/sudo access is available;
-answering no exits before any installation changes are made.
+Before installation, the script asks whether root/sudo access is available.
+A no/blank answer—or a non-interactive run without --yes—runs all repository
+test suites in an unattended Debian VirtualBox VM; no packages are installed
+on the host.
 
 Options:
   --yes                 Assume root/sudo access and skip interactive confirmations
@@ -238,15 +240,19 @@ confirm_root_access() {
 		return 0
 	fi
 	if [[ ! -t 0 ]]; then
-		die 'Non-interactive install: pass --yes to assume root/sudo access is available.'
+		log 'Non-interactive run defaults the root/sudo question to no; starting the rootless VirtualBox test workflow.'
+		[[ -x "$ROOT_DIR/scripts/run_tests_virtualbox.sh" ]] || die 'The VirtualBox test runner is missing or not executable.'
+		exec "$ROOT_DIR/scripts/run_tests_virtualbox.sh"
 	fi
 	while true; do
 		printf '\nRoot/sudo access available for this installation? [y/N] '
-		IFS= read -r reply || die 'Unable to read the root/sudo availability answer.'
+		IFS= read -r reply || reply=''
 		case "$reply" in
 			[yY]|[yY][eE][sS]) return 0 ;;
 			[nN]|[nN][oO]|'')
-				die 'Root/sudo access is required for system packages; no changes were made.'
+				log 'Root/sudo access was declined; no host packages will be installed.'
+				[[ -x "$ROOT_DIR/scripts/run_tests_virtualbox.sh" ]] || die 'The VirtualBox test runner is missing or not executable.'
+				exec "$ROOT_DIR/scripts/run_tests_virtualbox.sh"
 				;;
 			*) warn 'Please answer y or n.' ;;
 		esac
