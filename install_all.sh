@@ -51,7 +51,7 @@ Options:
 
 The full install includes C/C++ build and X11/MLX development packages,
 MiniLibX (cloned to the existing git-ignored ./mlx path and installed under
-/usr/local), Python 3 tooling, JDK 17/Maven, QEMU (only if needed), one
+/usr/local), Python 3 tooling, JDK 17+ / Maven, QEMU (only if needed), one
 container runtime, minikube and kubectl, plus isolated project Python venvs. The
 Call Me Maybe environment includes PyTorch/Transformers and can be a large
 download. Model weights are not downloaded by this script.
@@ -274,12 +274,14 @@ confirm_install() {
 	[[ "$reply" =~ ^[Yy]([Ee][Ss])?$ ]] || die 'Installation cancelled.'
 }
 
+JAVA_PACKAGES=()
+
 CORE_PACKAGES=(
 	build-essential gcc g++ clang make cmake ninja-build pkg-config
 	autoconf automake libtool git curl wget ca-certificates unzip zip xz-utils jq file
 	gdb valgrind shellcheck lsof netcat-openbsd socat expect
 	python3 python3-dev python3-venv python3-pip pipx python3-tk
-	openjdk-17-jdk maven
+	maven
 	libssl-dev zlib1g-dev libffi-dev libreadline-dev libbz2-dev liblzma-dev
 	libsqlite3-dev libpq-dev libncurses-dev
 	libx11-dev libxext-dev libxpm-dev libbsd-dev libxrandr-dev libxinerama-dev
@@ -290,6 +292,19 @@ CORE_PACKAGES=(
 
 apt_has_package() {
 	command -v apt-cache >/dev/null 2>&1 && apt-cache show "$1" >/dev/null 2>&1
+}
+
+select_java_packages() {
+	local candidate
+	JAVA_PACKAGES=()
+	for candidate in openjdk-17-jdk openjdk-21-jdk; do
+		if apt_has_package "$candidate"; then
+			JAVA_PACKAGES=("$candidate")
+			log "Selected Java development package: $candidate."
+			return 0
+		fi
+	done
+	die 'No supported OpenJDK development package (17 or 21) is available in the configured apt repositories.'
 }
 
 select_runtime_packages() {
@@ -321,14 +336,16 @@ install_apt_packages() {
 	fi
 	if [[ $DRY_RUN -eq 1 ]]; then
 		select_runtime_packages
-		all_packages=("${CORE_PACKAGES[@]}" "${VM_PACKAGES[@]}" "${RUNTIME_PACKAGES[@]}")
+		select_java_packages
+		all_packages=("${CORE_PACKAGES[@]}" "${JAVA_PACKAGES[@]}" "${VM_PACKAGES[@]}" "${RUNTIME_PACKAGES[@]}")
 		print_command apt-get update
 		print_command apt-get install -y --no-install-recommends "${all_packages[@]}"
 		return 0
 	fi
 	run_as_root apt-get update
 	select_runtime_packages
-	all_packages=("${CORE_PACKAGES[@]}" "${VM_PACKAGES[@]}" "${RUNTIME_PACKAGES[@]}")
+	select_java_packages
+	all_packages=("${CORE_PACKAGES[@]}" "${JAVA_PACKAGES[@]}" "${VM_PACKAGES[@]}" "${RUNTIME_PACKAGES[@]}")
 	run_as_root apt-get install -y --no-install-recommends "${all_packages[@]}"
 }
 
