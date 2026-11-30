@@ -89,6 +89,16 @@ static void	free_tree(t_btree *root)
 	free(root);
 }
 
+static void	free_tree_data(t_btree *root)
+{
+	if (!root)
+		return ;
+	free_tree_data(root->left);
+	free_tree_data(root->right);
+	free_data(root->data);
+	free(root);
+}
+
 int	main(void)
 {
 	t_btree	*root;
@@ -165,9 +175,8 @@ int	main(void)
 			btree_insert_data(&heap, strdup("zz"), cmp_str);
 			i++;
 		}
-		free_tree(heap);
+		free_tree_data(heap);
 		check(1, "liberation arbre double (valgrind)");
-		free_data(NULL);
 	}
 	printf("C13 : %d reussi(s), %d echec(s)\n", g_pass, g_fail);
 	return (g_fail != 0);

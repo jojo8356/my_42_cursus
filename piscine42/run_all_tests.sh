@@ -5,6 +5,7 @@
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 FAILED=0
+FAILED_DRIVERS=""
 RAN=0
 DRIVER_TOTAL=0
 DRIVER_PASSED=0
@@ -139,6 +140,10 @@ run_driver()
 		status="PASS"
 	else
 		FAILED=$((FAILED + 1))
+		if [ -n "$FAILED_DRIVERS" ]; then
+			FAILED_DRIVERS="$FAILED_DRIVERS; "
+		fi
+		FAILED_DRIVERS="${FAILED_DRIVERS}${driver_name} (code $rc)"
 		status="FAIL (code $rc)"
 	fi
 	print_progress "$driver_name" "$status" \
@@ -182,5 +187,6 @@ if [ "$FAILED" -eq 0 ]; then
 	echo "TOUS LES DRIVERS SONT AU VERT ($DRIVER_PASSED/$RAN; confirmation ${driver_percent}%)"
 	exit 0
 fi
+printf 'PISCINE42_PROGRESS: Drivers en échec: %s\n' "$FAILED_DRIVERS"
 echo "$FAILED driver(s) en echec sur $RAN ($DRIVER_PASSED/$RAN confirmes; ${driver_percent}%)"
 exit 1
