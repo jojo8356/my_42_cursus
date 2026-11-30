@@ -514,6 +514,17 @@ run_vbox() {
 	return "$rc"
 }
 
+start_vm_or_explain() {
+	local failure_message="$1"
+	if run_vbox startvm "$VM_NAME" --type headless; then
+		return 0
+	fi
+	if grep -Eqi 'VERR_VMX_IN_VMX_ROOT_MODE|VT-x is being used by another hypervisor|AMD-V is being used by another hypervisor' "$RUN_LOG"; then
+		die 'VirtualBox cannot start because KVM or another hypervisor owns VT-x/AMD-V on this host. This rootless workflow will not change host kernel modules; stop the conflicting hypervisor and ask an administrator to unload the matching KVM module (kvm_intel or kvm_amd, then kvm), or use a host where VirtualBox can access hardware virtualization.'
+	fi
+	die "$failure_message"
+}
+
 set_vm_disk_first_boot_order() {
 	[[ -f "$VM_READY_FILE" ]] || return 0
 	[[ "$(vm_state)" != running ]] || return 0
@@ -525,7 +536,7 @@ run_vbox_unattended() {
 	local rc
 	set +e
 	"$VBOX_BIN" "$@" 2>&1 \
-		| sed -E 's/^([[:space:]]*(userPassword|adminPassword|password)[[:space:]]*=[[:space:]]*).*/\1[redacted]/I' \
+		| sed -E 's/^([[:space:]]*(user[-_]?password|admin[-_]?password|password)[[:space:]]*=[[:space:]]*).*/\1[redacted]/I' \
 		| tee -a "$RUN_LOG"
 	rc=${PIPESTATUS[0]}
 	set -e
@@ -604,7 +615,7 @@ create_vm() {
 	)
 	log 'Preparing the unattended Debian installation. The guest password is passed through a private file and is not printed.'
 	run_vbox_unattended "${unattended_args[@]}" || die 'VBoxManage unattended install failed.'
-	run_vbox startvm "$VM_NAME" --type headless || die 'Could not start the unattended Debian installation.'
+	start_vm_or_explain 'Could not start the unattended Debian installation.'
 }
 
 ensure_port_forwarding() {
@@ -636,12 +647,12 @@ start_vm_if_needed() {
 			log "VM '$VM_NAME' is already running."
 			;;
 		poweroff|aborted|'')
-			run_vbox startvm "$VM_NAME" --type headless || die "Could not start VM '$VM_NAME'."
+			start_vm_or_explain "Could not start VM '$VM_NAME'."
 			;;
 		saved|paused)
 			warn "VM was in state '$state'; powering it off before a clean boot."
 			run_vbox controlvm "$VM_NAME" poweroff || true
-			run_vbox startvm "$VM_NAME" --type headless || die "Could not restart VM '$VM_NAME'."
+			start_vm_or_explain "Could not restart VM '$VM_NAME'."
 			;;
 		*) die "Unsupported VirtualBox VM state '$state'." ;;
 	esac
@@ -883,9 +894,15 @@ cleanup() {
 		# a VM explicitly retained for diagnosis after an SSH timeout.
 		if [[ -n "$VBOX_BIN" ]]; then
 			"$VBOX_BIN" controlvm "$VM_NAME" poweroff >/dev/null 2>&1 || true
-			"$VBOX_BIN" unregistervm "$VM_NAME" --delete >/dev/null 2>&1 || true
+			if "$VBOX_BIN" unregistervm "$VM_NAME" --delete >/dev/null 2>&1; then
+				rm -f -- "$VM_UUID_FILE" "$VM_READY_FILE" "$SSH_PORT_FILE" "$GUEST_PASSWORD_FILE"
+				log "Removed incomplete VM '$VM_NAME' after the setup failure; the verified Debian ISO and run logs were retained."
+			else
+				warn "Could not unregister incomplete VM '$VM_NAME'; ownership metadata and guest credentials were kept under $STATE_DIR so --destroy can retry."
+			fi
+		else
+			warn "Could not clean up incomplete VM '$VM_NAME' because VBoxManage is unavailable; inspect $STATE_DIR."
 		fi
-		rm -f -- "$VM_UUID_FILE" "$VM_READY_FILE" "$SSH_PORT_FILE" "$GUEST_PASSWORD_FILE"
 	elif ((VM_CREATED_THIS_RUN && KEEP_FAILED_VM)); then
 		"$VBOX_BIN" controlvm "$VM_NAME" poweroff >/dev/null 2>&1 || true
 		warn "Keeping the incomplete managed VM '$VM_NAME' for diagnosis; rerun this script to resume it or use --destroy to remove it."
