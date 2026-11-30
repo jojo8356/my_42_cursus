@@ -511,7 +511,7 @@ install_python_dependencies() {
 
 install_kubernetes_tools() {
 	[[ $SKIP_KUBERNETES -eq 0 ]] || return 0
-	local architecture kubectl_version temp_dir kubectl_url minikube_url
+	local architecture kubectl_version temp_dir kubectl_url minikube_url cleanup_trap
 	case "$(dpkg --print-architecture 2>/dev/null || uname -m)" in
 		amd64|x86_64) architecture=amd64 ;;
 		arm64|aarch64) architecture=arm64 ;;
@@ -523,7 +523,8 @@ install_kubernetes_tools() {
 	fi
 
 	temp_dir="$(mktemp -d)"
-	trap 'rm -rf -- "$temp_dir"' RETURN
+	printf -v cleanup_trap 'rm -rf -- %q' "$temp_dir"
+	trap "$cleanup_trap" EXIT
 	if ! command -v minikube >/dev/null 2>&1; then
 		minikube_url="https://storage.googleapis.com/minikube/releases/latest/minikube-linux-${architecture}"
 		curl -fsSL "$minikube_url" -o "$temp_dir/minikube"
@@ -551,6 +552,8 @@ install_kubernetes_tools() {
 	else
 		log 'kubectl is already installed; leaving it unchanged.'
 	fi
+	rm -rf -- "$temp_dir"
+	trap - EXIT
 }
 
 main() {
