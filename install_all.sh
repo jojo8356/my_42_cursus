@@ -309,6 +309,10 @@ select_java_packages() {
 
 select_runtime_packages() {
 	if [[ "$SELECTED_RUNTIME" == docker ]]; then
+		if apt_has_package docker-cli; then
+			RUNTIME_PACKAGES+=(docker-cli)
+			log 'Adding the separate docker-cli package; Docker tests require the client executable.'
+		fi
 		if apt_has_package docker-compose-v2; then
 			COMPOSE_PACKAGE='docker-compose-v2'
 		elif apt_has_package docker-compose-plugin; then
@@ -347,6 +351,17 @@ install_apt_packages() {
 	select_java_packages
 	all_packages=("${CORE_PACKAGES[@]}" "${JAVA_PACKAGES[@]}" "${VM_PACKAGES[@]}" "${RUNTIME_PACKAGES[@]}")
 	run_as_root apt-get install -y --no-install-recommends "${all_packages[@]}"
+}
+
+ensure_docker_cli() {
+	[[ "$SELECTED_RUNTIME" == docker && $DRY_RUN -eq 0 ]] || return 0
+	command -v docker >/dev/null 2>&1 && return 0
+	if apt_has_package docker-cli; then
+		log 'Docker daemon is installed but its CLI is missing; installing docker-cli explicitly.'
+		run_as_root apt-get install -y --no-install-recommends docker-cli
+	fi
+	command -v docker >/dev/null 2>&1 \
+		|| die 'Docker was selected, but the docker CLI executable is still missing after installing available Docker packages.'
 }
 
 start_docker_service_if_possible() {
@@ -563,6 +578,7 @@ main() {
 	log "Container runtime selected for this run: $SELECTED_RUNTIME"
 	confirm_install
 	install_apt_packages
+	ensure_docker_cli
 	start_docker_service_if_possible
 	install_minilibx
 
