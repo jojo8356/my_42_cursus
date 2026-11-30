@@ -55,14 +55,30 @@ else
 	ko "ex04 format MAC (obtenu: $GOT; lignes invalides: $BAD)"
 fi
 
-# Force l'absence d'ifconfig dans PATH pour vérifier le fallback sysfs, sans
-# modifier la machine ni installer de paquet.
+# Vérifie la voie moderne iproute2 en masquant ifconfig et les autres commandes.
+if command -v ip >/dev/null 2>&1 && command -v awk >/dev/null 2>&1; then
+	mkdir -p "$TMP/ip-only"
+	IP_BIN="$(command -v ip)"
+	AWK_BIN="$(command -v awk)"
+	SH_BIN="$(command -v sh)"
+	ln -s "$IP_BIN" "$TMP/ip-only/ip"
+	ln -s "$AWK_BIN" "$TMP/ip-only/awk"
+	GOT="$(PATH="$TMP/ip-only" "$SH_BIN" "$ROOT/shell01/ex04/MAC.sh")"
+	BAD="$(printf '%s\n' "$GOT" | grep -v -E '^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$')"
+	if [ -n "$GOT" ] && [ -z "$BAD" ]; then
+		ok "ex04 via ip sans ifconfig"
+	else
+		ko "ex04 via ip (obtenu: $GOT; lignes invalides: $BAD)"
+	fi
+fi
+
+# Masque ip et ifconfig pour vérifier le dernier recours sysfs, sans installer.
 if [ -d /sys/class/net ]; then
-	mkdir -p "$TMP/no-ifconfig"
+	mkdir -p "$TMP/sysfs-only"
 	GREP_BIN="$(command -v grep)"
 	SH_BIN="$(command -v sh)"
-	ln -s "$GREP_BIN" "$TMP/no-ifconfig/grep"
-	GOT="$(PATH="$TMP/no-ifconfig" "$SH_BIN" "$ROOT/shell01/ex04/MAC.sh")"
+	ln -s "$GREP_BIN" "$TMP/sysfs-only/grep"
+	GOT="$(PATH="$TMP/sysfs-only" "$SH_BIN" "$ROOT/shell01/ex04/MAC.sh")"
 	BAD="$(printf '%s\n' "$GOT" | grep -v -E '^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$')"
 	if [ -n "$GOT" ] && [ -z "$BAD" ]; then
 		ok "ex04 fallback sysfs sans ifconfig"
