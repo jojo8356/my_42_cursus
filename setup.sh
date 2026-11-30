@@ -4,8 +4,9 @@
 #
 # Targets Debian/Ubuntu Linux. It chooses exactly one VM provider per run in
 # this order: QEMU, VirtualBox, libvirt/virt-install, then other detected
-# providers. For containers it chooses Docker first when usable, otherwise
-# Podman. It never creates the Born2beRoot VM on more than one provider.
+# providers. For containers it uses Docker only when the current user can reach
+# its daemon; otherwise it selects rootless Podman as the fallback. It never
+# creates the Born2beRoot VM on more than one provider.
 #
 # By default this is a read-only inventory. Use --install to install host and
 # project requirements; --vm --iso ... to create/start the one Born2beRoot VM;
@@ -62,8 +63,14 @@ Options:
   --yes                   Approve package installation without a prompt
   -h, --help              Show this help
 
+When --install/--all is used and Docker is installed but inaccessible, the
+script asks whether you have root or docker-group access; answering no selects
+rootless Podman. In that fallback case, --yes, --dry-run and non-interactive
+runs select Podman automatically.
+
 VM provider selection (one provider only): QEMU > VirtualBox > libvirt > other
-detected tools. Container selection: usable Docker, otherwise usable Podman.
+detected tools. Container selection: Docker reachable by this user, otherwise
+rootless Podman (installed as the fallback when --install is used).
 The QEMU VM image and setup ownership marker live outside the Git checkout at
 $HOME/.local/share/my_42_cursus/vms/<name>/.
 
@@ -170,19 +177,19 @@ runtime_usable() {
 }
 
 SELECTED_RUNTIME='none'
+RUNTIME_FALLBACK_REASON=''
 detect_container_runtime() {
-	# Prefer Docker for this repository's Docker secrets, Minikube and Quarkus
-	# Dev Services. Fall back to Podman only when Docker is absent/unusable.
+	RUNTIME_FALLBACK_REASON=''
+	# Docker is preferred only if this user can reach its daemon. A Docker
+	# CLI that requires root access is not usable here, so select rootless
+	# Podman—even if it must be installed by the requested --install action.
 	if command -v docker >/dev/null 2>&1; then
 		if runtime_usable docker; then
 			SELECTED_RUNTIME='docker'
 			return 0
 		fi
-		if command -v podman >/dev/null 2>&1 && runtime_usable podman; then
-			SELECTED_RUNTIME='podman'
-			return 0
-		fi
-		SELECTED_RUNTIME='docker'
+		SELECTED_RUNTIME='podman'
+		RUNTIME_FALLBACK_REASON='Docker is installed but its daemon is not accessible to this user (permissions or service); Podman is the automatic fallback.'
 	elif command -v podman >/dev/null 2>&1; then
 		SELECTED_RUNTIME='podman'
 	else
@@ -218,6 +225,10 @@ print_inventory() {
 		warn 'Neither Docker nor Podman is installed. ./install_all.sh installs one runtime (Docker by default).'
 	else
 		log "Selected container runtime for this run: $SELECTED_RUNTIME"
+		[[ -z "$RUNTIME_FALLBACK_REASON" ]] || warn "$RUNTIME_FALLBACK_REASON"
+		if ! command -v "$SELECTED_RUNTIME" >/dev/null 2>&1; then
+			warn "$SELECTED_RUNTIME is not installed yet; ./setup.sh --install will install the selected fallback."
+		fi
 	fi
 }
 
@@ -264,7 +275,9 @@ check_container_projects() {
 		return 0
 	fi
 
-	if runtime_usable "$SELECTED_RUNTIME"; then
+	if ! command -v "$SELECTED_RUNTIME" >/dev/null 2>&1; then
+		warn "$SELECTED_RUNTIME is selected but not installed; run ./setup.sh --install to install it."
+	elif runtime_usable "$SELECTED_RUNTIME"; then
 		log "$SELECTED_RUNTIME daemon/API: reachable."
 	else
 		warn "$SELECTED_RUNTIME is installed but its daemon/API is not reachable; start it or fix user permissions."
@@ -569,8 +582,27 @@ create_or_start_vm() {
 }
 
 run_installer() {
-	local runtime_target="$SELECTED_RUNTIME"
+	local runtime_target
+	local answer=''
 	local -a args=()
+
+	if [[ -n "$RUNTIME_FALLBACK_REASON" && $DRY_RUN -eq 0 \
+		&& $ASSUME_YES -eq 0 && -t 0 ]]; then
+		printf '[setup] Docker is installed but inaccessible. Do you have root or docker-group access to use it? [y/N] '
+		IFS= read -r answer || answer=''
+		case "${answer,,}" in
+			y|yes|o|oui)
+				SELECTED_RUNTIME='docker'
+				log 'Docker selected by your answer; verify daemon/group access after installation.'
+				;;
+			*)
+				SELECTED_RUNTIME='podman'
+				log 'No Docker root/group access confirmed; proceeding with rootless Podman.'
+				;;
+		esac
+	fi
+
+	runtime_target="$SELECTED_RUNTIME"
 	if [[ "$runtime_target" == none ]]; then runtime_target='docker'; fi
 	args+=(--runtime "$runtime_target")
 	[[ $ASSUME_YES -eq 1 ]] && args+=(--yes)

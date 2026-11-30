@@ -11,6 +11,26 @@ TOTAL_STAGES=5
 [ "$FULL" = "1" ] && TOTAL_STAGES=6
 progress() { printf 'FTPRINTF_PROGRESS: %s\n' "$*"; }
 stage_progress() { progress "[$1/$TOTAL_STAGES] $2"; }
+
+tripouille_section() {
+    local group="$1" section_index="$2" section_total="$3" tester="$4"
+    local group_percent global_percent rc
+
+    group_percent=$(((section_index - 1) * 100 / section_total))
+    global_percent=$((TRIPOUILLE_DONE * 100 / TRIPOUILLE_TOTAL))
+    stage_progress 6 "Tripouille ${group}: section ${section_index}/${section_total} ${tester} — démarrage; groupe ${group_percent}%, global ${global_percent}% (${TRIPOUILLE_DONE}/${TRIPOUILLE_TOTAL})"
+    if make -C printfTester "$tester"; then
+        TRIPOUILLE_DONE=$((TRIPOUILLE_DONE + 1))
+        group_percent=$((section_index * 100 / section_total))
+        global_percent=$((TRIPOUILLE_DONE * 100 / TRIPOUILLE_TOTAL))
+        stage_progress 6 "Tripouille ${group}: section ${section_index}/${section_total} ${tester} — terminée; groupe ${group_percent}%, global ${global_percent}% (${TRIPOUILLE_DONE}/${TRIPOUILLE_TOTAL})"
+    else
+        rc=$?
+        stage_progress 6 "Tripouille ${group}: section ${section_index}/${section_total} ${tester} — ÉCHEC (code ${rc}); global ${global_percent}% (${TRIPOUILLE_DONE}/${TRIPOUILLE_TOTAL})"
+        return "$rc"
+    fi
+}
+
 progress "Suite ft_printf démarrée (mode $([ "$FULL" = "1" ] && echo full || echo standard), 0%)"
 
 echo "============================================================"
@@ -80,20 +100,25 @@ if [ "$FULL" = "1" ]; then
         export TERM=xterm
         mandatory_tests=(c s p d i u x upperx percent mix)
         bonus_tests=(minus 0 dot sharp space +)
+        TRIPOUILLE_TOTAL=$((${#mandatory_tests[@]} + ${#bonus_tests[@]}))
+        TRIPOUILLE_DONE=0
+        stage_progress 6 "Tripouille: démarrage, 0% (0/${TRIPOUILLE_TOTAL} sections)"
+
         test_index=0
-        stage_progress 6 "Tripouille mandatory: 0% (0/${#mandatory_tests[@]})"
+        stage_progress 6 "Tripouille mandatory: démarrage, 0% (0/${#mandatory_tests[@]})"
         for tester in "${mandatory_tests[@]}"; do
-            make -C printfTester "$tester"
             test_index=$((test_index + 1))
-            stage_progress 6 "Tripouille mandatory: $((test_index * 100 / ${#mandatory_tests[@]}))% ($test_index/${#mandatory_tests[@]} — $tester)"
+            tripouille_section "mandatory" "$test_index" "${#mandatory_tests[@]}" "$tester"
         done
+        stage_progress 6 "Tripouille mandatory: terminé, 100% (${#mandatory_tests[@]}/${#mandatory_tests[@]}); global $((TRIPOUILLE_DONE * 100 / TRIPOUILLE_TOTAL))% (${TRIPOUILLE_DONE}/${TRIPOUILLE_TOTAL})"
+
         test_index=0
-        stage_progress 6 "Tripouille bonus: 0% (0/${#bonus_tests[@]})"
+        stage_progress 6 "Tripouille bonus: démarrage, 0% (0/${#bonus_tests[@]}); global $((TRIPOUILLE_DONE * 100 / TRIPOUILLE_TOTAL))% (${TRIPOUILLE_DONE}/${TRIPOUILLE_TOTAL})"
         for tester in "${bonus_tests[@]}"; do
-            make -C printfTester "$tester"
             test_index=$((test_index + 1))
-            stage_progress 6 "Tripouille bonus: $((test_index * 100 / ${#bonus_tests[@]}))% ($test_index/${#bonus_tests[@]} — $tester)"
+            tripouille_section "bonus" "$test_index" "${#bonus_tests[@]}" "$tester"
         done
+        stage_progress 6 "Tripouille terminée: 100% (${TRIPOUILLE_DONE}/${TRIPOUILLE_TOTAL} sections)"
     else
         echo "printfTester/ not present -> skipped"
         stage_progress 6 "Tripouille: ignoré (dossier absent)"
