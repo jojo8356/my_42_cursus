@@ -4,6 +4,10 @@
 # include <string.h>
 # include <sys/wait.h>
 # include <sstream>
+# include <cerrno>
+# include <fcntl.h>
+# include <poll.h>
+# include <signal.h>
 # define B_SIZE 4096
 
 extern "C"
@@ -20,6 +24,60 @@ extern int testNumber;
 extern char * testName;
 extern bool showTest;
 int pipeOut, stdOut;
+
+int createCompletionPipe(int pipefd[2])
+{
+	if (pipe(pipefd) < 0)
+		return (-1);
+	if (fcntl(pipefd[0], F_SETFD, FD_CLOEXEC) < 0
+		|| fcntl(pipefd[1], F_SETFD, FD_CLOEXEC) < 0)
+	{
+		close(pipefd[0]);
+		close(pipefd[1]);
+		return (-1);
+	}
+	return (0);
+}
+
+/* The child closes this pipe when its stdout comparison and checks are done. */
+int waitForChild(pid_t child, int completionFd)
+{
+	struct pollfd	completion;
+	int				 timeoutMs;
+	int				 pollResult;
+	int				 status;
+
+	timeoutMs = (TIMEOUT_US + 999) / 1000;
+	if (timeoutMs < 1)
+		timeoutMs = 1;
+	completion.fd = completionFd;
+	completion.events = POLLIN | POLLHUP;
+	completion.revents = 0;
+	do
+		pollResult = poll(&completion, 1, timeoutMs);
+	while (pollResult < 0 && errno == EINTR);
+	close(completionFd);
+	if (pollResult == 0)
+	{
+		kill(child, SIGKILL);
+		while (waitpid(child, &status, 0) < 0 && errno == EINTR)
+			;
+		return (0);
+	}
+	if (pollResult < 0 || !(completion.revents & (POLLIN | POLLHUP)))
+	{
+		kill(child, SIGKILL);
+		while (waitpid(child, &status, 0) < 0 && errno == EINTR)
+			;
+		return (-1);
+	}
+	while (waitpid(child, &status, 0) < 0)
+	{
+		if (errno != EINTR)
+			return (-1);
+	}
+	return (1);
+}
 
 void printTestNumber(char * n, int limit)
 {
@@ -41,12 +99,22 @@ void showTestInfos(void)
 template<typename... Args>
 void print(const char * s, Args... args)
 {
-	pid_t actualTest = fork(); stdOut = 1;
+	int		completionPipe[2];
+	pid_t	actualTest;
+
+	if (createCompletionPipe(completionPipe) < 0)
+		throw std::runtime_error("completion pipe() failed");
+	actualTest = fork(); stdOut = 1;
 	setbuf(stdout, NULL);
 	if (actualTest < 0)
+	{
+		close(completionPipe[0]);
+		close(completionPipe[1]);
 		throw std::runtime_error("I have dropped my fork");
+	}
 	else if (actualTest == 0)
 	{
+		close(completionPipe[0]);
 		char	printfStr[B_SIZE], ft_printfStr[B_SIZE];
 		int		printfRet, ft_printfRet;
 		char	eof = EOF; 
@@ -82,15 +150,19 @@ void print(const char * s, Args... args)
 	}
 	else
 	{
-		usleep(TIMEOUT_US); int status;
-		if (waitpid(actualTest, &status, WNOHANG) == 0)
+		int	waitResult;
+
+		close(completionPipe[1]);
+		waitResult = waitForChild(actualTest, completionPipe[0]);
+		if (waitResult == 0)
 		{
-			kill(actualTest, 9);
 			if (showTest)
 				cout << FG_BLUE << "ft_printf: " << FG_RED << "[TIMEOUT]" << ENDL;
 			else
 				cout << FG_RED << iTest << ".TIMEOUT ";
 		}
+		else if (waitResult < 0)
+			throw std::runtime_error("poll()/waitpid() failed");
 		if (showTest)
 			exit(EXIT_SUCCESS);
 	}	
@@ -100,13 +172,22 @@ void print(const char * s, Args... args)
 template<typename requiredType=int, typename... Args>
 void checkn(const char * s, Args... args)
 {
+	int		completionPipe[2];
+	pid_t	actualTest;
 
-	pid_t actualTest = fork(); stdOut = 1;
+	if (createCompletionPipe(completionPipe) < 0)
+		throw std::runtime_error("completion pipe() failed");
+	actualTest = fork(); stdOut = 1;
 	setbuf(stdout, NULL);
 	if (actualTest < 0)
+	{
+		close(completionPipe[0]);
+		close(completionPipe[1]);
 		throw std::runtime_error("I have dropped my fork");
+	}
 	else if (actualTest == 0)
 	{
+		close(completionPipe[0]);
 		char	printfStr[B_SIZE], ft_printfStr[B_SIZE];
 		int		printfRet, ft_printfRet;
 		char	eof = EOF; 
@@ -148,15 +229,19 @@ void checkn(const char * s, Args... args)
 	}
 	else
 	{
-		usleep(TIMEOUT_US); int status;
-		if (waitpid(actualTest, &status, WNOHANG) == 0)
+		int	waitResult;
+
+		close(completionPipe[1]);
+		waitResult = waitForChild(actualTest, completionPipe[0]);
+		if (waitResult == 0)
 		{
-			kill(actualTest, 9);
 			if (showTest)
 				cout << FG_BLUE << "ft_printf: " << FG_RED << "[TIMEOUT]" << ENDL;
 			else
 				cout << FG_RED << iTest << ".TIMEOUT ";
 		}
+		else if (waitResult < 0)
+			throw std::runtime_error("poll()/waitpid() failed");
 		if (showTest)
 			exit(EXIT_SUCCESS);
 	}	

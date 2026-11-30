@@ -1,4 +1,4 @@
-TIMEOUT_US 		= 400000 #if you timeout you can try to increase this value
+TIMEOUT_US 		= 400000 #maximum per-test deadline in microseconds (poll wakes immediately on completion)
 
 .DEFAULT_GOAL	:= m
 SHELL			= bash
