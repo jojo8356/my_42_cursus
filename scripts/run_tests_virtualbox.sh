@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =============================================================================
-# Run every in-repository test suite in a managed VirtualBox VM without host root.
+# Run every in-repository test suite in a managed Debian VM without host root.
 # Host packages are never installed. The Debian guest and its test toolchains
 # are created/updated by install_all.sh inside the VM.
 # =============================================================================
@@ -9,6 +9,11 @@ set -Eeuo pipefail
 umask 077
 
 ROOT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
+VM_BACKEND="${MY42_TEST_VM_BACKEND:-virtualbox}"
+case "$VM_BACKEND" in
+	virtualbox|qemu) ;;
+	*) printf '[vm-tests] ERROR: MY42_TEST_VM_BACKEND must be virtualbox or qemu (got %s).\n' "$VM_BACKEND" >&2; exit 2 ;;
+esac
 VM_NAME="${MY42_TEST_VM_NAME:-my42-cursus-tests-$(id -u)}"
 VM_HOSTNAME="${MY42_TEST_VM_HOSTNAME:-${VM_NAME//[^A-Za-z0-9-]/-}}"
 VM_DOMAIN="${MY42_TEST_VM_DOMAIN:-test}"
@@ -18,16 +23,36 @@ VM_RAM_MB="${MY42_TEST_VM_RAM_MB:-4096}"
 VM_CPUS="${MY42_TEST_VM_CPUS:-2}"
 VM_DISK_MB="${MY42_TEST_VM_DISK_MB:-81920}"
 INSTALL_TIMEOUT="${MY42_TEST_VM_TIMEOUT_SECONDS:-5400}"
-STATE_DIR="${MY42_TEST_VM_STATE_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/my_42_cursus/test-vm}"
+VM_STATE_ROOT="${MY42_TEST_VM_STATE_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/my_42_cursus/test-vm}"
+[[ "$VM_STATE_ROOT" == /* ]] || VM_STATE_ROOT="$PWD/$VM_STATE_ROOT"
+if [[ "$VM_BACKEND" == qemu ]]; then
+	STATE_DIR="$VM_STATE_ROOT/qemu"
+	VM_BASE="$STATE_DIR/vm"
+	RESULTS_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/my_42_cursus/qemu-tests"
+	LOG_TAG='qemu-tests'
+else
+	STATE_DIR="$VM_STATE_ROOT"
+	VM_BASE="$STATE_DIR/vbox"
+	RESULTS_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/my_42_cursus/virtualbox-tests"
+	LOG_TAG='vbox-tests'
+fi
 CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/my_42_cursus/debian-test-vm"
-RESULTS_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/my_42_cursus/virtualbox-tests"
-VM_BASE="$STATE_DIR/vbox"
 SSH_KEY="$STATE_DIR/ssh/id_ed25519"
 GUEST_PASSWORD_FILE="$STATE_DIR/guest-password"
 VM_UUID_FILE="$STATE_DIR/vm.uuid"
 VM_READY_FILE="$STATE_DIR/vm.ready"
 SSH_PORT_FILE="$STATE_DIR/ssh-port"
-LOCK_DIR="$STATE_DIR/.run.lock"
+VM_STORAGE_DIR="$VM_BASE/$VM_NAME"
+QEMU_DISK="$VM_STORAGE_DIR/$VM_NAME.qcow2"
+QEMU_PID_FILE="$VM_STORAGE_DIR/$VM_NAME.pid"
+QEMU_SERIAL_LOG="$VM_STORAGE_DIR/serial.log"
+QEMU_INSTALLER_DIR="$VM_STORAGE_DIR/installer"
+QEMU_INSTALLING_FILE="$STATE_DIR/vm.installing"
+QEMU_INSTALL_DONE_FILE="$STATE_DIR/vm.install.done"
+QEMU_KERNEL_PATH=""
+QEMU_INITRD_PATH=""
+QMP_SOCKET=""
+LOCK_DIR="$VM_STATE_ROOT/.run.lock"
 REMOTE_ROOT="/home/$VM_USER/my_42_cursus"
 REMOTE_VENV_STORE="/home/$VM_USER/.my42-test-venvs"
 REMOTE_EXTERNAL_DIR="/home/$VM_USER/.my42-external-testers"
@@ -39,6 +64,8 @@ PISCINE_PYTHON_TESTER_STAGED=0
 DRY_RUN=0
 DESTROY=0
 VBOX_BIN=""
+QEMU_BIN=""
+QEMU_IMG_BIN=""
 ISO_PATH=""
 TEMPLATE_PATH=""
 RUN_DIR=""
@@ -50,19 +77,19 @@ KEEP_FAILED_VM=0
 LOCK_HELD=0
 
 log() {
-	local message="[vbox-tests] $*"
+	local message="[$LOG_TAG] $*"
 	printf '%s\n' "$message"
 	[[ -z "$RUN_LOG" ]] || printf '%s\n' "$message" >> "$RUN_LOG"
 }
 
 warn() {
-	local message="[vbox-tests] WARN: $*"
+	local message="[$LOG_TAG] WARN: $*"
 	printf '%s\n' "$message" >&2
 	[[ -z "$RUN_LOG" ]] || printf '%s\n' "$message" >> "$RUN_LOG"
 }
 
 die() {
-	local message="[vbox-tests] ERROR: $*"
+	local message="[$LOG_TAG] ERROR: $*"
 	printf '%s\n' "$message" >&2
 	[[ -z "$RUN_LOG" ]] || printf '%s\n' "$message" >> "$RUN_LOG"
 	exit 1
@@ -72,10 +99,15 @@ usage() {
 	cat <<'USAGE'
 Usage: ./scripts/run_tests_virtualbox.sh [--dry-run | --destroy]
 
-Create or reuse a Debian VM in VirtualBox, install the repository's test
-prerequisites inside that guest, copy the current checkout, and run the full
-repository test orchestrator (including its VM-backed and Quarkus suites).
-No apt packages are installed on the host.
+Create or reuse a Debian VM, install the repository's test prerequisites
+inside that guest, copy the current checkout, and run the full repository test
+orchestrator (including its VM-backed and Quarkus suites). No apt packages are
+installed on the host.
+
+Backends:
+  virtualbox  VirtualBox 7+ (default)
+  qemu        QEMU/KVM (opt in with MY42_TEST_VM_BACKEND=qemu; requires
+              qemu-system-x86_64, qemu-img, and read/write access to /dev/kvm)
 
 Options:
   --dry-run  Show the plan without downloading an ISO or creating a VM
@@ -86,15 +118,18 @@ The VM is retained (powered off) after each run so installed dependencies can
 be reused. Remove it with --destroy. Debian ISO and run logs are kept separately.
 
 Environment overrides:
+  MY42_TEST_VM_BACKEND      virtualbox (default) or qemu (QEMU/KVM backend)
   MY42_TEST_VM_ISO          Use a local Debian amd64 netinst ISO
   MY42_TEST_VM_NAME         Managed VM name (default: my42-cursus-tests-<uid>)
   MY42_TEST_VM_HOSTNAME     Guest Debian hostname label (default: VM name, sanitized)
-  MY42_TEST_VM_DOMAIN       Guest DNS domain (default: test; VirtualBox needs an FQDN)
+  MY42_TEST_VM_DOMAIN       Guest DNS domain (default: test; used to form the guest FQDN)
   MY42_TEST_VM_RAM_MB       Guest RAM in MiB (default: 4096)
   MY42_TEST_VM_CPUS         Guest vCPUs (default: 2)
   MY42_TEST_VM_DISK_MB      Dynamic guest disk size in MiB (default: 81920)
   MY42_TEST_VM_TIMEOUT_SECONDS  Unattended-install/SSH wait (default: 5400)
-  MY42_TEST_VM_STATE_DIR    VM, SSH private key, and guest password directory
+  MY42_TEST_VM_STATE_DIR    VM state root; QEMU data is isolated in its qemu/ subdirectory
+  MY42_TEST_QEMU_BIN        Override the QEMU system-emulator executable
+  MY42_TEST_QEMU_IMG        Override the qemu-img executable
   MY42_TEST_VBOX_PRESEED_TEMPLATE  Override VirtualBox's Debian preseed template
   CODEXION_TESTER           Optional host path to the Codexion external checker
   PISCINE_PYTHON_TESTER     Optional host path to checker.py or its directory
@@ -110,40 +145,40 @@ while (($#)); do
 		--dry-run) DRY_RUN=1 ;;
 		--destroy) DESTROY=1 ;;
 		-h|--help) usage; exit 0 ;;
-		*) printf '[vbox-tests] ERROR: unknown option: %s\n' "$1" >&2; usage >&2; exit 2 ;;
+		*) printf '[%s] ERROR: unknown option: %s\n' "$LOG_TAG" "$1" >&2; usage >&2; exit 2 ;;
 	esac
 	shift
 done
 
 if ((DRY_RUN && DESTROY)); then
-	printf '[vbox-tests] ERROR: --dry-run and --destroy cannot be combined.\n' >&2
+	printf '[%s] ERROR: --dry-run and --destroy cannot be combined.\n' "$LOG_TAG" >&2
 	exit 2
 fi
 
 if [[ ! "$VM_NAME" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
-	printf '[vbox-tests] ERROR: invalid VM name: %s\n' "$VM_NAME" >&2
+	printf '[%s] ERROR: invalid VM name: %s\n' "$LOG_TAG" "$VM_NAME" >&2
 	exit 2
 fi
 if [[ ! "$VM_HOSTNAME" =~ ^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$ ]]; then
-	printf '[vbox-tests] ERROR: invalid Debian guest hostname label: %s\n' "$VM_HOSTNAME" >&2
+	printf '[%s] ERROR: invalid Debian guest hostname label: %s\n' "$LOG_TAG" "$VM_HOSTNAME" >&2
 	exit 2
 fi
 if [[ ! "$VM_DOMAIN" =~ ^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$ ]]; then
-	printf '[vbox-tests] ERROR: invalid Debian guest DNS domain: %s\n' "$VM_DOMAIN" >&2
+	printf '[%s] ERROR: invalid Debian guest DNS domain: %s\n' "$LOG_TAG" "$VM_DOMAIN" >&2
 	exit 2
 fi
 if ((${#VM_FQDN} > 253)); then
-	printf '[vbox-tests] ERROR: guest FQDN is longer than 253 characters: %s\n' "$VM_FQDN" >&2
+	printf '[%s] ERROR: guest FQDN is longer than 253 characters: %s\n' "$LOG_TAG" "$VM_FQDN" >&2
 	exit 2
 fi
 if [[ ! "$VM_USER" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]]; then
-	printf '[vbox-tests] ERROR: invalid guest username: %s\n' "$VM_USER" >&2
+	printf '[%s] ERROR: invalid guest username: %s\n' "$LOG_TAG" "$VM_USER" >&2
 	exit 2
 fi
 for value_name in VM_RAM_MB VM_CPUS VM_DISK_MB INSTALL_TIMEOUT; do
 	value="${!value_name}"
 	if [[ ! "$value" =~ ^[1-9][0-9]*$ ]]; then
-		printf '[vbox-tests] ERROR: %s must be a positive integer.\n' "$value_name" >&2
+		printf '[%s] ERROR: %s must be a positive integer.\n' "$LOG_TAG" "$value_name" >&2
 		exit 2
 	fi
 done
@@ -163,29 +198,60 @@ find_vboxmanage() {
 
 vm_uuid() {
 	local info
+	if [[ "$VM_BACKEND" == qemu ]]; then
+		[[ -s "$VM_UUID_FILE" ]] && cat -- "$VM_UUID_FILE"
+		return 0
+	fi
 	info="$("$VBOX_BIN" showvminfo "$VM_NAME" --machinereadable 2>/dev/null)" || return 0
 	sed -n 's/^UUID="\([^"]*\)"$/\1/p' <<< "$info" | head -n 1
 }
 
 vm_state() {
 	local info
+	if [[ "$VM_BACKEND" == qemu ]]; then
+		qemu_vm_state
+		return
+	fi
 	info="$("$VBOX_BIN" showvminfo "$VM_NAME" --machinereadable 2>/dev/null)" || return 0
 	sed -n 's/^VMState="\([^"]*\)"$/\1/p' <<< "$info" | head -n 1
 }
 
 check_managed_vm() {
-	local expected actual
+	local expected actual state
 	[[ -s "$VM_UUID_FILE" ]] || die "Virtual machine '$VM_NAME' exists but is not managed by this script; refusing to modify it."
 	expected="$(<"$VM_UUID_FILE")"
 	actual="$(vm_uuid)"
 	[[ -n "$actual" && "$actual" == "$expected" ]] || die "The saved VM identity does not match '$VM_NAME'; inspect $STATE_DIR before continuing."
+	if [[ "$VM_BACKEND" == qemu ]]; then
+		[[ "$expected" =~ ^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$ ]] || die "Invalid QEMU VM identity marker in $VM_UUID_FILE."
+		if ((!DESTROY)); then
+			[[ -d "$VM_STORAGE_DIR" && ! -L "$VM_STORAGE_DIR" ]] || die "Managed QEMU storage directory is missing or unsafe: $VM_STORAGE_DIR"
+			[[ -f "$QEMU_DISK" && ! -L "$QEMU_DISK" && -s "$QEMU_DISK" ]] \
+				|| die "Managed QEMU disk is missing or unsafe: $QEMU_DISK"
+		fi
+		state="$(qemu_vm_state)"
+		[[ "$state" != invalid ]] || die "The QEMU PID file does not identify this managed VM; inspect $VM_STORAGE_DIR before continuing."
+		if [[ -e "$QEMU_INSTALLING_FILE" ]]; then
+			[[ -s "$QEMU_INSTALLING_FILE" && "$(<"$QEMU_INSTALLING_FILE")" == "$expected" ]] \
+				|| die 'QEMU installer-stage marker is empty or does not match the managed VM identity.'
+		fi
+		if [[ -e "$QEMU_INSTALL_DONE_FILE" ]]; then
+			[[ -s "$QEMU_INSTALL_DONE_FILE" && "$(<"$QEMU_INSTALL_DONE_FILE")" == "$expected" ]] \
+				|| die 'QEMU installer-complete marker is empty or does not match the managed VM identity.'
+		fi
+		if [[ -s "$VM_READY_FILE" ]]; then
+			[[ "$(<"$VM_READY_FILE")" == "$expected" ]] || die 'QEMU ready marker does not match the managed VM identity.'
+		elif [[ -e "$VM_READY_FILE" ]]; then
+			die "Invalid QEMU ready marker: $VM_READY_FILE"
+		fi
+	fi
 }
 
 acquire_lock() {
-	mkdir -p -- "$STATE_DIR"
-	chmod 700 "$STATE_DIR"
+	mkdir -p -- "$VM_STATE_ROOT" "$STATE_DIR"
+	chmod 700 "$VM_STATE_ROOT" "$STATE_DIR"
 	if ! mkdir -- "$LOCK_DIR" 2>/dev/null; then
-		die "Another VirtualBox test run appears to be using $STATE_DIR (or a stale lock remains)."
+		die "Another $VM_BACKEND test run appears to be using $LOCK_DIR (or a stale lock remains)."
 	fi
 	LOCK_HELD=1
 }
@@ -231,6 +297,203 @@ ensure_vbox() {
 	((major >= 7)) || die "VirtualBox 7 or newer is required for unattended Debian installation (found ${version})."
 }
 
+find_qemu() {
+	if [[ -n "${MY42_TEST_QEMU_BIN:-}" ]]; then
+		QEMU_BIN="$MY42_TEST_QEMU_BIN"
+	elif command -v qemu-system-x86_64 >/dev/null 2>&1; then
+		QEMU_BIN="$(command -v qemu-system-x86_64)"
+	else
+		return 1
+	fi
+	[[ -f "$QEMU_BIN" && -x "$QEMU_BIN" ]]
+}
+
+find_qemu_img() {
+	if [[ -n "${MY42_TEST_QEMU_IMG:-}" ]]; then
+		QEMU_IMG_BIN="$MY42_TEST_QEMU_IMG"
+	elif command -v qemu-img >/dev/null 2>&1; then
+		QEMU_IMG_BIN="$(command -v qemu-img)"
+	else
+		return 1
+	fi
+	[[ -f "$QEMU_IMG_BIN" && -x "$QEMU_IMG_BIN" ]]
+}
+
+ensure_qemu() {
+	local version qmp_token
+	[[ "$(uname -m)" == x86_64 || "$(uname -m)" == amd64 ]] \
+		|| die 'The QEMU/KVM backend currently requires an x86_64 host.'
+	find_qemu || die 'QEMU system emulator (qemu-system-x86_64) is not installed or is not available to this user. No host packages were changed.'
+	QEMU_BIN="$(readlink -f -- "$QEMU_BIN" 2>/dev/null || printf '%s' "$QEMU_BIN")"
+	if ((!DESTROY)); then
+		find_qemu_img || die 'qemu-img is not installed or is not available to this user. No host packages were changed.'
+		QEMU_IMG_BIN="$(readlink -f -- "$QEMU_IMG_BIN" 2>/dev/null || printf '%s' "$QEMU_IMG_BIN")"
+		[[ -c /dev/kvm ]] || die 'QEMU/KVM requires /dev/kvm; this rootless workflow will not load kernel modules or install packages.'
+		[[ -r /dev/kvm && -w /dev/kvm ]] \
+			|| die 'This user cannot read and write /dev/kvm. Ask an administrator to grant KVM access (commonly via the kvm group); the workflow will not use sudo or change host permissions.'
+	fi
+	version="$("$QEMU_BIN" --version 2>/dev/null | head -n 1)" || die 'QEMU could not report its version.'
+	log "Using QEMU/KVM: $version; hardware acceleration will be required (no TCG fallback)."
+	qmp_token="$(python3 -c 'import hashlib, sys; print(hashlib.sha256(sys.argv[1].encode()).hexdigest()[:20])' "$STATE_DIR/$VM_NAME")" \
+		|| die 'Could not derive a private QMP socket name.'
+	QMP_SOCKET="/tmp/my42-qemu-$(id -u)-$qmp_token.sock"
+}
+
+ensure_backend() {
+	case "$VM_BACKEND" in
+		virtualbox) ensure_vbox ;;
+		qemu) ensure_qemu ;;
+	esac
+}
+
+qemu_process_matches() {
+	local pid="$1" uuid
+	uuid="$(<"$VM_UUID_FILE")"
+	python3 - "$pid" "$QEMU_BIN" "$VM_NAME" "$uuid" "$QEMU_DISK" "$QMP_SOCKET" <<'PY'
+import os
+import sys
+
+pid, qemu, name, uuid, disk, qmp = sys.argv[1:]
+try:
+    executable = os.path.realpath(f"/proc/{pid}/exe")
+    expected_executable = os.path.realpath(qemu)
+    argv = [os.fsdecode(part) for part in open(f"/proc/{pid}/cmdline", "rb").read().split(b"\0") if part]
+except OSError:
+    raise SystemExit(1)
+if executable != expected_executable:
+    raise SystemExit(1)
+def option_value(option):
+    try:
+        return argv[argv.index(option) + 1]
+    except (ValueError, IndexError):
+        return None
+if option_value("-name") != name or option_value("-uuid") != uuid:
+    raise SystemExit(1)
+if not any(disk in arg for arg in argv) or not any(qmp in arg for arg in argv):
+    raise SystemExit(1)
+PY
+}
+
+qemu_vm_state() {
+	local pid status_json status
+	if [[ ! -s "$QEMU_PID_FILE" ]]; then
+		printf 'poweroff\n'
+		return 0
+	fi
+	pid="$(<"$QEMU_PID_FILE")"
+	if [[ ! "$pid" =~ ^[1-9][0-9]*$ ]]; then
+		printf 'invalid\n'
+		return 0
+	fi
+	if [[ ! -d "/proc/$pid" ]]; then
+		printf 'poweroff\n'
+		return 0
+	fi
+	if ! qemu_process_matches "$pid"; then
+		printf 'invalid\n'
+		return 0
+	fi
+	if [[ ! -S "$QMP_SOCKET" ]]; then
+		printf 'starting\n'
+		return 0
+	fi
+	if ! status_json="$(qmp_command query-status 2>/dev/null)"; then
+		printf 'starting\n'
+		return 0
+	fi
+	status="$(python3 -c 'import json,sys; print(json.load(sys.stdin).get("status", "unknown"))' <<< "$status_json" 2>/dev/null)" || status=unknown
+	case "$status" in
+		running|paused|prelaunch|shutdown|suspended|internal-error) printf '%s\n' "$status" ;;
+		*) printf 'unknown\n' ;;
+	esac
+}
+
+qmp_command() {
+	local command="$1"
+	python3 - "$QMP_SOCKET" "$command" <<'PY'
+import json
+import socket
+import sys
+
+path, command = sys.argv[1:]
+def read_response(stream, wanted_id):
+    while True:
+        line = stream.readline()
+        if not line:
+            raise RuntimeError("QMP closed before replying")
+        response = json.loads(line)
+        if response.get("id") == wanted_id:
+            if "error" in response:
+                raise RuntimeError(response["error"].get("desc", "QMP command failed"))
+            return response.get("return")
+
+try:
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    sock.settimeout(5)
+    sock.connect(path)
+    with sock, sock.makefile("rwb") as stream:
+        greeting = json.loads(stream.readline())
+        if "QMP" not in greeting:
+            raise RuntimeError("invalid QMP greeting")
+        stream.write(json.dumps({"execute": "qmp_capabilities", "id": 0}).encode() + b"\r\n")
+        stream.flush()
+        read_response(stream, 0)
+        stream.write(json.dumps({"execute": command, "id": 1}).encode() + b"\r\n")
+        stream.flush()
+        result = read_response(stream, 1)
+        print(json.dumps(result, separators=(",", ":")))
+except (OSError, ValueError, RuntimeError) as error:
+    print(f"QMP {command}: {error}", file=sys.stderr)
+    raise SystemExit(1)
+PY
+}
+
+qemu_wait_until_stopped() {
+	local attempts="$1" attempt state
+	for ((attempt = 0; attempt < attempts; attempt++)); do
+		state="$(qemu_vm_state)"
+		case "$state" in
+			poweroff)
+				rm -f -- "$QEMU_PID_FILE"
+				[[ ! -S "$QMP_SOCKET" || ! -O "$QMP_SOCKET" ]] || rm -f -- "$QMP_SOCKET"
+				return 0
+				;;
+			invalid) warn 'QEMU PID identity changed while stopping the VM; refusing to signal an unrelated process.'; return 1 ;;
+		esac
+		sleep 1
+	done
+	return 1
+}
+
+qemu_stop() {
+	local force="${1:-0}" state pid
+	state="$(qemu_vm_state)"
+	case "$state" in
+		poweroff)
+			rm -f -- "$QEMU_PID_FILE"
+			[[ ! -S "$QMP_SOCKET" || ! -O "$QMP_SOCKET" ]] || rm -f -- "$QMP_SOCKET"
+			return 0
+			;;
+		invalid)
+			warn 'QEMU PID file does not identify the managed emulator; refusing to stop it.'
+			return 1
+			;;
+	esac
+	pid="$(<"$QEMU_PID_FILE")"
+	if [[ "$force" != 1 ]]; then
+		qmp_command system_powerdown >/dev/null 2>&1 || true
+		if qemu_wait_until_stopped 15; then return 0; fi
+	fi
+	qmp_command quit >/dev/null 2>&1 || true
+	if qemu_wait_until_stopped 10; then return 0; fi
+	if qemu_process_matches "$pid"; then
+		kill -TERM "$pid" 2>/dev/null || true
+		if qemu_wait_until_stopped 10; then return 0; fi
+	fi
+	warn "Could not stop managed QEMU process $pid; leaving its disk and ownership metadata untouched."
+	return 1
+}
+
 find_preseed_template() {
 	local candidate resolved vbox_dir
 	if [[ -n "${MY42_TEST_VBOX_PRESEED_TEMPLATE:-}" ]]; then
@@ -262,7 +525,7 @@ require_host_tools() {
 	if ! command -v curl >/dev/null 2>&1 && ! command -v wget >/dev/null 2>&1; then
 		die 'curl or wget is required to download the official Debian installer ISO.'
 	fi
-	[[ "$(uname -m)" == x86_64 || "$(uname -m)" == amd64 ]] || die 'The unattended Debian VM workflow currently requires an x86_64 VirtualBox host.'
+	[[ "$(uname -m)" == x86_64 || "$(uname -m)" == amd64 ]] || die 'The unattended Debian VM workflow currently requires an x86_64 host.'
 }
 
 make_ssh_key() {
@@ -270,7 +533,7 @@ make_ssh_key() {
 	chmod 700 "$(dirname -- "$SSH_KEY")"
 	if [[ ! -s "$SSH_KEY" ]]; then
 		[[ ! -e "$SSH_KEY.pub" ]] || die "Public key exists without its private key: $SSH_KEY.pub"
-		ssh-keygen -q -t ed25519 -N '' -C 'my42-cursus-vbox-tests' -f "$SSH_KEY" \
+		ssh-keygen -q -t ed25519 -N '' -C 'my42-cursus-vm-tests' -f "$SSH_KEY" \
 			|| die 'Could not generate the dedicated SSH key for the test VM.'
 	fi
 	if [[ ! -s "$SSH_KEY.pub" ]]; then
@@ -526,6 +789,7 @@ start_vm_or_explain() {
 }
 
 set_vm_disk_first_boot_order() {
+	[[ "$VM_BACKEND" == virtualbox ]] || return 0
 	[[ -f "$VM_READY_FILE" ]] || return 0
 	[[ "$(vm_state)" != running ]] || return 0
 	run_vbox modifyvm "$VM_NAME" --boot1 disk --boot2 none --boot3 none --boot4 none \
@@ -561,9 +825,359 @@ select_password_file_flags() {
 	fi
 }
 
+render_qemu_preseed() {
+	local output="$1"
+	python3 - "$GUEST_PASSWORD_FILE" "$SSH_KEY.pub" "$VM_USER" "$VM_HOSTNAME" "$VM_DOMAIN" "$output" <<'PY'
+import re
+import shlex
+import sys
+from pathlib import Path
+
+password_file, public_key_file, user, hostname, domain, output = sys.argv[1:]
+password = Path(password_file).read_text(encoding="ascii").strip()
+public_key = Path(public_key_file).read_text(encoding="ascii").strip()
+if not re.fullmatch(r"[A-Za-z0-9_-]{32,}", password):
+    raise SystemExit("The private guest password is missing or has an unsupported format.")
+if not public_key.startswith(("ssh-ed25519 ", "ssh-rsa ", "ecdsa-sha2-")) or "\n" in public_key:
+    raise SystemExit("The generated SSH public key has an unsupported format.")
+if not re.fullmatch(r"[a-z_][a-z0-9_-]{0,31}", user):
+    raise SystemExit("Invalid Debian guest username.")
+
+commands = [
+    f"mkdir -p /target/home/{user}/.ssh /target/etc/ssh/sshd_config.d /target/etc/sudoers.d",
+    f"printf '%s\\n' {shlex.quote(public_key)} > /target/home/{user}/.ssh/authorized_keys",
+    f"chown -R 1000:1000 /target/home/{user}/.ssh",
+    f"chmod 700 /target/home/{user}/.ssh",
+    f"chmod 600 /target/home/{user}/.ssh/authorized_keys",
+    f"printf '%s\\n' {shlex.quote(user + ' ALL=(ALL) NOPASSWD: ALL')} > /target/etc/sudoers.d/90-my42-cursus-test",
+    "chmod 0440 /target/etc/sudoers.d/90-my42-cursus-test",
+    "printf '%s\\n' 'PasswordAuthentication no' 'KbdInteractiveAuthentication no' 'PermitRootLogin no' > /target/etc/ssh/sshd_config.d/99-my42-cursus-test.conf",
+]
+lines = [
+    "d-i debian-installer/locale string en_US",
+    "d-i localechooser/supported-locales multiselect en_US.UTF-8",
+    "d-i keyboard-configuration/xkb-keymap select us",
+    "d-i netcfg/choose_interface select auto",
+    f"d-i netcfg/get_hostname string {hostname}",
+    f"d-i netcfg/get_domain string {domain}",
+    "d-i mirror/country string manual",
+    "d-i mirror/http/hostname string deb.debian.org",
+    "d-i mirror/http/directory string /debian",
+    "d-i mirror/http/proxy string",
+    "d-i clock-setup/utc boolean true",
+    "d-i time/zone string UTC",
+    "d-i partman-auto/method string regular",
+    "d-i partman-auto/disk string /dev/vda",
+    "d-i partman-auto/choose_recipe select atomic",
+    "d-i partman/confirm_write_new_label boolean true",
+    "d-i partman/choose_partition select finish",
+    "d-i partman/confirm boolean true",
+    "d-i partman/confirm_nooverwrite boolean true",
+    "d-i passwd/root-login boolean false",
+    "d-i passwd/make-user boolean true",
+    "d-i passwd/user-fullname string 42 repository test runner",
+    f"d-i passwd/username string {user}",
+    "d-i passwd/user-uid string 1000",
+    f"d-i passwd/user-password password {password}",
+    f"d-i passwd/user-password-again password {password}",
+    "d-i apt-setup/use_mirror boolean true",
+    "d-i pkgsel/upgrade select full-upgrade",
+    "d-i pkgsel/include string openssh-server sudo ca-certificates python3 python3-venv",
+    "tasksel tasksel/first multiselect standard, ssh-server",
+    "d-i grub-installer/only_debian boolean true",
+    "d-i grub-installer/bootdev string /dev/vda",
+    "d-i finish-install/reboot_in_progress note",
+    "d-i preseed/late_command string " + " && ".join(commands),
+]
+Path(output).write_text("\n".join(lines) + "\n", encoding="utf-8")
+Path(output).chmod(0o600)
+PY
+}
+
+extract_debian_installer() {
+	local kernel_out="$1" initrd_out="$2"
+	python3 - "$ISO_PATH" "$kernel_out" "$initrd_out" <<'PY'
+import os
+import sys
+from pathlib import Path
+
+iso_path, kernel_out, initrd_out = sys.argv[1:]
+block = 2048
+
+def record_fields(record):
+    if len(record) < 34:
+        raise ValueError("truncated ISO9660 directory record")
+    extent = int.from_bytes(record[2:6], "little") + record[1]
+    size = int.from_bytes(record[10:14], "little")
+    flags = record[25]
+    id_length = record[32]
+    identifier = record[33:33 + id_length]
+    if len(identifier) != id_length:
+        raise ValueError("truncated ISO9660 filename")
+    if identifier in (b"\0", b"\1"):
+        name = "." if identifier == b"\0" else ".."
+    else:
+        name = identifier.decode("ascii", errors="strict").split(";", 1)[0].upper()
+    return extent, size, bool(flags & 0x02), bool(flags & 0x80), name
+
+def records(data):
+    offset = 0
+    while offset < len(data):
+        length = data[offset]
+        if length == 0:
+            offset = ((offset // block) + 1) * block
+            continue
+        record = data[offset:offset + length]
+        if len(record) != length:
+            raise ValueError("truncated ISO9660 record")
+        yield record_fields(record)
+        offset += length
+
+with open(iso_path, "rb") as stream:
+    pvd = None
+    for sector in range(16, 64):
+        stream.seek(sector * block)
+        descriptor = stream.read(block)
+        if len(descriptor) != block or descriptor[1:6] != b"CD001":
+            break
+        if descriptor[0] == 1:
+            pvd = descriptor
+            break
+        if descriptor[0] == 255:
+            break
+    if pvd is None:
+        raise SystemExit("Debian ISO has no primary ISO9660 volume descriptor.")
+    volume_block = int.from_bytes(pvd[128:130], "little")
+    if volume_block != block:
+        raise SystemExit(f"Unsupported ISO9660 block size: {volume_block}")
+    root_extent, root_size, root_is_dir, _, _ = record_fields(pvd[156:190])
+    if not root_is_dir:
+        raise SystemExit("Invalid ISO9660 root directory.")
+
+    def read_directory(extent, size):
+        stream.seek(extent * block)
+        data = stream.read(size)
+        if len(data) != size:
+            raise ValueError("truncated ISO9660 directory")
+        return list(records(data))
+
+    def find_entry(directory, wanted, must_be_dir=None):
+        for entry in read_directory(*directory):
+            extent, size, is_dir, multi_extent, name = entry
+            if name == wanted and (must_be_dir is None or is_dir == must_be_dir):
+                if multi_extent:
+                    raise ValueError(f"multi-extent ISO entry is unsupported: {wanted}")
+                return extent, size
+        raise ValueError(f"ISO entry not found: {wanted}")
+
+    try:
+        installer_dir = find_entry((root_extent, root_size), "INSTALL.AMD", True)
+        files = [
+            (find_entry(installer_dir, "VMLINUZ", False), kernel_out),
+            (find_entry(installer_dir, "INITRD.GZ", False), initrd_out),
+        ]
+        for (extent, size), destination in files:
+            stream.seek(extent * block)
+            data = stream.read(size)
+            if len(data) != size or not data:
+                raise ValueError(f"truncated ISO file: {destination}")
+            Path(destination).write_bytes(data)
+            os.chmod(destination, 0o600)
+    except (ValueError, UnicodeError) as error:
+        raise SystemExit(f"Could not extract Debian installer kernel/initrd: {error}")
+PY
+}
+
+embed_preseed_in_initrd() {
+	local initrd_in="$1" preseed_file="$2" initrd_out="$3"
+	python3 - "$initrd_in" "$preseed_file" "$initrd_out" <<'PY'
+import gzip
+import os
+import shutil
+import sys
+from pathlib import Path
+
+source, preseed, destination = map(Path, sys.argv[1:])
+payload = preseed.read_bytes()
+
+def newc_entry(name, data=b"", mode=0o100600, inode=1):
+    encoded_name = name.encode("ascii") + b"\0"
+    values = [inode, mode, 0, 0, 1, 0, len(data), 0, 0, 0, 0, len(encoded_name), 0]
+    result = bytearray(b"070701" + b"".join(f"{value:08x}".encode("ascii") for value in values))
+    result.extend(encoded_name)
+    result.extend(b"\0" * ((-len(result)) % 4))
+    result.extend(data)
+    result.extend(b"\0" * ((-len(data)) % 4))
+    return bytes(result)
+
+archive = newc_entry("preseed.cfg", payload, mode=0o100600, inode=1)
+archive += newc_entry("TRAILER!!!", mode=0, inode=0)
+with source.open("rb") as raw_input, destination.open("wb") as raw_output:
+    if raw_input.read(2) != b"\x1f\x8b":
+        raise SystemExit("Debian installer initrd is not gzip-compressed.")
+    raw_input.seek(0)
+    with gzip.GzipFile(fileobj=raw_input, mode="rb") as input_stream:
+        with gzip.GzipFile(fileobj=raw_output, mode="wb", compresslevel=9, mtime=0) as output_stream:
+            shutil.copyfileobj(input_stream, output_stream, length=1024 * 1024)
+            output_stream.write(archive)
+os.chmod(destination, 0o600)
+PY
+}
+
+create_qemu_vm() {
+	local uuid marker
+	[[ "$VM_STATE_ROOT" != *','* ]] || die 'The QEMU state path cannot contain a comma; set MY42_TEST_VM_STATE_DIR to a path without commas.'
+	[[ ! -e "$VM_STORAGE_DIR" ]] || die "QEMU VM storage already exists without a managed marker: $VM_STORAGE_DIR"
+	for marker in "$VM_UUID_FILE" "$VM_READY_FILE" "$SSH_PORT_FILE" "$QEMU_INSTALLING_FILE" "$QEMU_INSTALL_DONE_FILE"; do
+		[[ ! -e "$marker" ]] || die "Found orphaned QEMU metadata without a VM storage directory: $marker"
+	done
+	mkdir -m 700 -p -- "$VM_STORAGE_DIR"
+	VM_CREATED_THIS_RUN=1
+	uuid="$(python3 -c 'import uuid; print(uuid.uuid4())')" || die 'Could not generate a QEMU VM identity.'
+	HOST_PORT="$(choose_host_port)" || die 'Could not allocate a localhost SSH forwarding port.'
+	printf '%s\n' "$uuid" > "$VM_UUID_FILE"
+	printf '%s\n' "$HOST_PORT" > "$SSH_PORT_FILE"
+	chmod 600 "$VM_UUID_FILE" "$SSH_PORT_FILE"
+	log "Creating managed QEMU/KVM VM '$VM_NAME' (Debian stable, ${VM_RAM_MB} MiB RAM, $VM_CPUS vCPU, ${VM_DISK_MB} MiB dynamic disk)."
+	if ! "$QEMU_IMG_BIN" create -q -f qcow2 "$QEMU_DISK" "${VM_DISK_MB}M" >> "$RUN_LOG" 2>&1; then
+		tail -n 20 "$RUN_LOG" >&2 || true
+		die 'qemu-img could not create the dynamic QEMU disk.'
+	fi
+}
+
+prepare_qemu_installer() {
+	local kernel_original initrd_original preseed
+	mkdir -m 700 -p -- "$QEMU_INSTALLER_DIR"
+	kernel_original="$QEMU_INSTALLER_DIR/vmlinuz"
+	initrd_original="$QEMU_INSTALLER_DIR/initrd.gz"
+	QEMU_KERNEL_PATH="$QEMU_INSTALLER_DIR/vmlinuz"
+	QEMU_INITRD_PATH="$QEMU_INSTALLER_DIR/initrd-preseed.gz"
+	preseed="$QEMU_INSTALLER_DIR/preseed.cfg"
+	extract_debian_installer "$kernel_original" "$initrd_original" \
+		|| die 'Could not extract the Debian installer kernel/initrd from the verified ISO.'
+	render_qemu_preseed "$preseed" || die 'Could not prepare the QEMU unattended Debian preseed.'
+	embed_preseed_in_initrd "$initrd_original" "$preseed" "$QEMU_INITRD_PATH" \
+		|| die 'Could not embed the private preseed into the Debian installer initrd.'
+}
+
+start_qemu_vm() {
+	local boot_mode="$1" uuid state attempt
+	local -a args=()
+	HOST_PORT="$(<"$SSH_PORT_FILE")"
+	uuid="$(<"$VM_UUID_FILE")"
+	[[ "$HOST_PORT" =~ ^[0-9]+$ ]] || die "Invalid SSH forwarding port in $SSH_PORT_FILE."
+	state="$(qemu_vm_state)"
+	[[ "$state" == poweroff ]] || die "Cannot start QEMU VM '$VM_NAME' while its state is '$state'."
+	if [[ -e "$QMP_SOCKET" || -S "$QMP_SOCKET" ]]; then
+		[[ -S "$QMP_SOCKET" && -O "$QMP_SOCKET" && ! -L "$QMP_SOCKET" ]] \
+			|| die "Refusing to remove an unexpected file at QEMU monitor socket $QMP_SOCKET."
+		rm -f -- "$QMP_SOCKET"
+	fi
+	args=(
+		-name "$VM_NAME"
+		-uuid "$uuid"
+		-machine pc,accel=kvm
+		-cpu host
+		-smp "$VM_CPUS"
+		-m "$VM_RAM_MB"
+		-rtc base=utc
+		-nodefaults
+		-drive "file=$QEMU_DISK,if=virtio,format=qcow2"
+		-netdev "user,id=net0,hostfwd=tcp:127.0.0.1:$HOST_PORT-:22"
+		-device e1000,netdev=net0
+		-qmp "unix:$QMP_SOCKET,server=on,wait=off"
+		-pidfile "$QEMU_PID_FILE"
+		-daemonize
+		-display none
+		-monitor none
+		-serial "file:$QEMU_SERIAL_LOG"
+	)
+	if [[ "$boot_mode" == installer ]]; then
+		[[ -s "$QEMU_KERNEL_PATH" && -s "$QEMU_INITRD_PATH" ]] || die 'QEMU installer kernel or initrd is missing.'
+		args+=(
+			-cdrom "$ISO_PATH"
+			-kernel "$QEMU_KERNEL_PATH"
+			-initrd "$QEMU_INITRD_PATH"
+			-append 'auto=true priority=critical preseed/file=/preseed.cfg --- console=ttyS0,115200n8'
+			-no-reboot
+		)
+	else
+		args+=(-boot order=c)
+	fi
+	log "Starting managed QEMU/KVM VM '$VM_NAME' in $boot_mode mode (SSH forwarded to 127.0.0.1:$HOST_PORT)."
+	if ! "$QEMU_BIN" "${args[@]}" >> "$RUN_LOG" 2>&1; then
+		tail -n 25 "$RUN_LOG" >&2 || true
+		die 'QEMU could not start the VM; see the host run log for details.'
+	fi
+	for ((attempt = 0; attempt < 10; attempt++)); do
+		state="$(qemu_vm_state)"
+		case "$state" in
+			running|paused) return 0 ;;
+			invalid) die 'QEMU started with an unexpected PID identity.' ;;
+		esac
+		sleep 1
+	done
+	state="$(qemu_vm_state)"
+	[[ "$state" == running || "$state" == paused ]] || {
+		tail -n 25 "$RUN_LOG" >&2 || true
+		die "QEMU did not enter a running state (current state: $state)."
+	}
+}
+
+start_qemu_installer() {
+	prepare_qemu_installer
+	rm -f -- "$QEMU_INSTALL_DONE_FILE"
+	printf '%s\n' "$(<"$VM_UUID_FILE")" > "$QEMU_INSTALLING_FILE"
+	chmod 600 "$QEMU_INSTALLING_FILE"
+	start_qemu_vm installer
+}
+
+finish_qemu_installer_stage() {
+	printf '%s\n' "$(<"$VM_UUID_FILE")" > "$QEMU_INSTALL_DONE_FILE"
+	chmod 600 "$QEMU_INSTALL_DONE_FILE"
+	rm -f -- "$QEMU_INSTALLING_FILE"
+	rm -rf -- "$QEMU_INSTALLER_DIR"
+}
+
+wait_for_qemu_installer_reboot() {
+	local deadline=$((SECONDS + INSTALL_TIMEOUT)) next_notice=0 state
+	log "Waiting for the unattended Debian installer to reboot the QEMU guest (timeout ${INSTALL_TIMEOUT}s)."
+	while ((SECONDS < deadline)); do
+		state="$(qemu_vm_state)"
+		case "$state" in
+			poweroff)
+				finish_qemu_installer_stage
+				log 'The Debian installer has finished its first boot; switching QEMU to boot from the installed disk.'
+				return 0
+				;;
+			invalid) die 'QEMU PID identity changed during the unattended Debian installation.' ;;
+			shutdown)
+				qmp_command quit >/dev/null 2>&1 || true
+				if qemu_wait_until_stopped 10; then
+					finish_qemu_installer_stage
+					return 0
+				fi
+				;;
+			running|paused|prelaunch|starting) ;;
+			*) die "Unexpected QEMU state during unattended installation: $state" ;;
+		esac
+		if ((SECONDS >= next_notice)); then
+			log 'Debian unattended installation is still running inside QEMU/KVM.'
+			next_notice=$((SECONDS + 60))
+		fi
+		sleep 5
+	done
+	KEEP_FAILED_VM=1
+	die "Timed out waiting for the unattended Debian installer to reboot after ${INSTALL_TIMEOUT}s. The QEMU disk is retained for diagnosis; see $QEMU_SERIAL_LOG and $RUN_LOG."
+}
+
 create_vm() {
 	local vm_dir public_key template_out uuid
 	local -a unattended_args=()
+	if [[ "$VM_BACKEND" == qemu ]]; then
+		create_qemu_vm
+		return 0
+	fi
 	vm_dir="$VM_BASE/$VM_NAME"
 	mkdir -p -- "$VM_BASE"
 	public_key="$(<"$SSH_KEY.pub")"
@@ -619,10 +1233,25 @@ create_vm() {
 }
 
 ensure_port_forwarding() {
-	local state
+	local state old_port
 	HOST_PORT="$(<"$SSH_PORT_FILE")"
 	[[ "$HOST_PORT" =~ ^[0-9]+$ ]] || die "Invalid SSH forwarding port in $SSH_PORT_FILE."
 	state="$(vm_state)"
+	if [[ "$VM_BACKEND" == qemu ]]; then
+		case "$state" in
+			running|paused|prelaunch|starting) return 0 ;;
+			invalid) die 'QEMU PID file does not identify the managed emulator.' ;;
+			poweroff) ;;
+			*) die "Unsupported QEMU VM state '$state'." ;;
+		esac
+		if ! port_is_free "$HOST_PORT"; then
+			old_port="$HOST_PORT"
+			HOST_PORT="$(choose_host_port)" || die 'Could not allocate a replacement localhost SSH port.'
+			printf '%s\n' "$HOST_PORT" > "$SSH_PORT_FILE"
+			log "SSH port $old_port was busy; the stopped QEMU VM will forward to localhost:$HOST_PORT."
+		fi
+		return 0
+	fi
 	if [[ "$state" == saved || "$state" == paused ]]; then
 		"$VBOX_BIN" controlvm "$VM_NAME" poweroff >/dev/null 2>&1 || true
 		state="$(vm_state)"
@@ -640,8 +1269,29 @@ ensure_port_forwarding() {
 }
 
 start_vm_if_needed() {
-	local state
+	local state attempt
 	state="$(vm_state)"
+	if [[ "$VM_BACKEND" == qemu ]]; then
+		case "$state" in
+			running) log "QEMU VM '$VM_NAME' is already running."; return 0 ;;
+			paused)
+				qmp_command cont >/dev/null || die "Could not resume paused QEMU VM '$VM_NAME'."
+				return 0
+				;;
+			poweroff) start_qemu_vm disk; return 0 ;;
+			starting)
+				for ((attempt = 0; attempt < 10; attempt++)); do
+					state="$(vm_state)"
+					[[ "$state" != starting ]] && break
+					sleep 1
+				done
+				[[ "$state" == running || "$state" == paused ]] || die "QEMU VM '$VM_NAME' did not finish starting (state: $state)."
+				return 0
+				;;
+			invalid) die 'QEMU PID file does not identify the managed emulator.' ;;
+			*) die "Unsupported QEMU VM state '$state'." ;;
+		esac
+	fi
 	case "$state" in
 		running)
 			log "VM '$VM_NAME' is already running."
@@ -858,6 +1508,22 @@ fetch_suite_logs() {
 
 shutdown_vm() {
 	local state attempt
+	if [[ "$VM_BACKEND" == qemu ]]; then
+		state="$(vm_state)"
+		case "$state" in
+			poweroff) return 0 ;;
+			invalid) warn 'QEMU VM PID identity is invalid; leaving its process and disk untouched.'; return 1 ;;
+		esac
+		log "Shutting down QEMU VM '$VM_NAME' (the guest disk and installed dependencies are retained)."
+		ssh_guest 'sudo -n systemctl poweroff' >/dev/null 2>&1 || true
+		for ((attempt = 0; attempt < 30; attempt++)); do
+			state="$(vm_state)"
+			[[ "$state" == poweroff ]] && return 0
+			sleep 2
+		done
+		qemu_stop 0 || warn "The QEMU VM remains running; shut it down before removing it with MY42_TEST_VM_BACKEND=qemu ./scripts/run_tests_virtualbox.sh --destroy."
+		return 0
+	fi
 	[[ -n "$VBOX_BIN" ]] || return 0
 	state="$(vm_state)"
 	if [[ "$state" != running ]]; then
@@ -889,23 +1555,41 @@ shutdown_vm() {
 cleanup() {
 	local exit_code=$?
 	trap - EXIT
-	if ((VM_CREATED_THIS_RUN && ! VM_PROVISION_COMPLETE && ! KEEP_FAILED_VM)); then
-		# Remove an incomplete first-boot VM after setup errors, but never remove
-		# a VM explicitly retained for diagnosis after an SSH timeout.
-		if [[ -n "$VBOX_BIN" ]]; then
-			"$VBOX_BIN" controlvm "$VM_NAME" poweroff >/dev/null 2>&1 || true
-			if "$VBOX_BIN" unregistervm "$VM_NAME" --delete >/dev/null 2>&1; then
-				rm -f -- "$VM_UUID_FILE" "$VM_READY_FILE" "$SSH_PORT_FILE" "$GUEST_PASSWORD_FILE"
-				log "Removed incomplete VM '$VM_NAME' after the setup failure; the verified Debian ISO and run logs were retained."
+	if [[ "$VM_BACKEND" == qemu ]]; then
+		if ((VM_CREATED_THIS_RUN && ! VM_PROVISION_COMPLETE && ! KEEP_FAILED_VM)); then
+			if qemu_stop 1; then
+				rm -rf -- "$QEMU_INSTALLER_DIR" "$VM_STORAGE_DIR"
+				rm -f -- "$VM_UUID_FILE" "$VM_READY_FILE" "$SSH_PORT_FILE" "$GUEST_PASSWORD_FILE" "$QEMU_INSTALLING_FILE" "$QEMU_INSTALL_DONE_FILE"
+				log "Removed incomplete QEMU VM '$VM_NAME' after the setup failure; the verified Debian ISO and run logs were retained."
 			else
-				warn "Could not unregister incomplete VM '$VM_NAME'; ownership metadata and guest credentials were kept under $STATE_DIR so --destroy can retry."
+				warn "Could not stop the incomplete QEMU VM '$VM_NAME'; disk, ownership metadata, and credentials were kept under $STATE_DIR."
 			fi
-		else
-			warn "Could not clean up incomplete VM '$VM_NAME' because VBoxManage is unavailable; inspect $STATE_DIR."
+		elif ((VM_CREATED_THIS_RUN && KEEP_FAILED_VM)); then
+			if qemu_stop 1; then rm -rf -- "$QEMU_INSTALLER_DIR"; fi
+			warn "Keeping incomplete QEMU VM '$VM_NAME' for diagnosis; rerun with MY42_TEST_VM_BACKEND=qemu to resume it or use that setting with --destroy to remove it."
+		elif ((VM_PROVISION_COMPLETE)); then
+			# A completed install no longer needs any private installer initrd.
+			rm -rf -- "$QEMU_INSTALLER_DIR"
 		fi
-	elif ((VM_CREATED_THIS_RUN && KEEP_FAILED_VM)); then
-		"$VBOX_BIN" controlvm "$VM_NAME" poweroff >/dev/null 2>&1 || true
-		warn "Keeping the incomplete managed VM '$VM_NAME' for diagnosis; rerun this script to resume it or use --destroy to remove it."
+	else
+		if ((VM_CREATED_THIS_RUN && ! VM_PROVISION_COMPLETE && ! KEEP_FAILED_VM)); then
+			# Remove an incomplete first-boot VM after setup errors, but never remove
+			# a VM explicitly retained for diagnosis after an SSH timeout.
+			if [[ -n "$VBOX_BIN" ]]; then
+				"$VBOX_BIN" controlvm "$VM_NAME" poweroff >/dev/null 2>&1 || true
+				if "$VBOX_BIN" unregistervm "$VM_NAME" --delete >/dev/null 2>&1; then
+					rm -f -- "$VM_UUID_FILE" "$VM_READY_FILE" "$SSH_PORT_FILE" "$GUEST_PASSWORD_FILE"
+					log "Removed incomplete VM '$VM_NAME' after the setup failure; the verified Debian ISO and run logs were retained."
+				else
+					warn "Could not unregister incomplete VM '$VM_NAME'; ownership metadata and guest credentials were kept under $STATE_DIR so --destroy can retry."
+				fi
+			else
+				warn "Could not clean up incomplete VM '$VM_NAME' because VBoxManage is unavailable; inspect $STATE_DIR."
+			fi
+		elif ((VM_CREATED_THIS_RUN && KEEP_FAILED_VM)); then
+			"$VBOX_BIN" controlvm "$VM_NAME" poweroff >/dev/null 2>&1 || true
+			warn "Keeping the incomplete managed VM '$VM_NAME' for diagnosis; rerun this script to resume it or use --destroy to remove it."
+		fi
 	fi
 	if ((VM_PROVISION_COMPLETE)); then
 		shutdown_vm || true
@@ -918,6 +1602,22 @@ remove_managed_vm() {
 	local state
 	[[ -d "$STATE_DIR" && -s "$VM_UUID_FILE" ]] || die "No managed test VM was found under $STATE_DIR."
 	check_managed_vm
+	if [[ "$VM_BACKEND" == qemu ]]; then
+		state="$(vm_state)"
+		if [[ "$state" != poweroff ]]; then log "Stopping QEMU VM '$VM_NAME' before removal."; fi
+		qemu_stop 0 || die "Could not stop the managed QEMU VM '$VM_NAME'; its disk was left in place."
+		release_lock
+		rm -rf -- "$VM_STORAGE_DIR"
+		rm -f -- "$SSH_KEY" "$SSH_KEY.pub" "$GUEST_PASSWORD_FILE" \
+			"$VM_UUID_FILE" "$VM_READY_FILE" "$SSH_PORT_FILE" "$QEMU_INSTALLING_FILE" "$QEMU_INSTALL_DONE_FILE"
+		rmdir -- "$(dirname -- "$SSH_KEY")" 2>/dev/null || true
+		rmdir -- "$VM_BASE" 2>/dev/null || true
+		if ! rmdir -- "$STATE_DIR" 2>/dev/null; then
+			warn "Left $STATE_DIR in place because it contains additional files or other managed VMs."
+		fi
+		log 'Managed QEMU/KVM VM and its guest credentials were removed. Debian ISO cache and run logs were kept.'
+		return 0
+	fi
 	state="$(vm_state)"
 	if [[ "$state" == running || "$state" == paused || "$state" == saved ]]; then
 		log "Stopping managed VM '$VM_NAME' before removal."
@@ -936,10 +1636,16 @@ remove_managed_vm() {
 }
 
 print_dry_run() {
+	local backend_plan
+	if [[ "$VM_BACKEND" == qemu ]]; then
+		backend_plan='QEMU/KVM: Debian unattended guest (qemu-system-x86_64 + qemu-img; /dev/kvm access required)'
+	else
+		backend_plan='VirtualBox: Debian unattended guest (VirtualBox 7+ on x86_64)'
+	fi
 	cat <<PLAN
-[vbox-tests] Dry-run plan:
+[$LOG_TAG] Dry-run plan:
   Host:              no apt/sudo/package installation
-  VirtualBox:        Debian unattended guest (VirtualBox 7+ on x86_64)
+  Backend:           $backend_plan
   VM name:           $VM_NAME
   Guest hostname:    $VM_FQDN
   VM storage:        $STATE_DIR
@@ -954,11 +1660,12 @@ PLAN
 }
 
 main() {
+	local state installing_marker done_marker
 	if ((DRY_RUN)); then
 		print_dry_run
 		return 0
 	fi
-	ensure_vbox
+	ensure_backend
 	if ((DESTROY)); then
 		acquire_lock
 		remove_managed_vm
@@ -981,8 +1688,8 @@ main() {
 		check_managed_vm
 		[[ -s "$GUEST_PASSWORD_FILE" ]] || die "Guest password file is missing: $GUEST_PASSWORD_FILE"
 		[[ -s "$SSH_KEY" && -s "$SSH_KEY.pub" ]] || die "Managed SSH key is missing: $SSH_KEY"
-		if [[ ! -f "$VM_READY_FILE" ]]; then
-			warn 'Resuming a previously interrupted unattended Debian installation.'
+		if [[ ! -s "$VM_READY_FILE" ]]; then
+			warn 'Resuming a previously interrupted unattended Debian installation or first boot.'
 			VM_CREATED_THIS_RUN=1
 		else
 			VM_PROVISION_COMPLETE=1
@@ -990,18 +1697,53 @@ main() {
 		fi
 		[[ -s "$SSH_PORT_FILE" ]] || die "SSH forwarding port is missing: $SSH_PORT_FILE"
 	else
-		if "$VBOX_BIN" showvminfo "$VM_NAME" >/dev/null 2>&1; then
+		if [[ "$VM_BACKEND" == virtualbox ]] && "$VBOX_BIN" showvminfo "$VM_NAME" >/dev/null 2>&1; then
 			die "A VirtualBox VM named '$VM_NAME' exists but has no ownership marker in $STATE_DIR; refusing to touch it. Set MY42_TEST_VM_NAME to another name."
 		fi
-		find_preseed_template
+		if [[ "$VM_BACKEND" == virtualbox ]]; then find_preseed_template; fi
 		make_guest_password
 		download_debian_iso
 		create_vm
 	fi
 
 	ensure_port_forwarding
-	set_vm_disk_first_boot_order
-	start_vm_if_needed
+	if [[ "$VM_BACKEND" == qemu ]]; then
+		if [[ ! -s "$VM_READY_FILE" ]]; then
+			state="$(qemu_vm_state)"
+			installing_marker=''
+			done_marker=''
+			[[ ! -s "$QEMU_INSTALLING_FILE" ]] || installing_marker="$(<"$QEMU_INSTALLING_FILE")"
+			[[ ! -s "$QEMU_INSTALL_DONE_FILE" ]] || done_marker="$(<"$QEMU_INSTALL_DONE_FILE")"
+			[[ -z "$installing_marker" || "$installing_marker" == "$(<"$VM_UUID_FILE")" ]] \
+				|| die 'QEMU installer-stage marker does not match the managed VM identity.'
+			[[ -z "$done_marker" || "$done_marker" == "$(<"$VM_UUID_FILE")" ]] \
+				|| die 'QEMU installer-complete marker does not match the managed VM identity.'
+			if [[ "$state" == running || "$state" == starting || "$state" == paused ]]; then
+				if [[ -n "$installing_marker" ]]; then
+					[[ "$state" != paused ]] || qmp_command cont >/dev/null || die 'Could not resume the paused QEMU installer.'
+					wait_for_qemu_installer_reboot
+				elif [[ -n "$done_marker" ]]; then
+					log 'Resuming the installed QEMU guest first boot.'
+				else
+					die "QEMU VM '$VM_NAME' is running without an installer-stage or completion marker; refusing to guess its boot state."
+				fi
+			elif [[ "$state" == poweroff ]]; then
+				if [[ -n "$done_marker" ]]; then
+					log 'The Debian installer already completed; starting the guest from its virtual disk.'
+				else
+					[[ -n "$ISO_PATH" ]] || download_debian_iso
+					start_qemu_installer
+					wait_for_qemu_installer_reboot
+				fi
+			else
+				die "Unsupported QEMU VM state '$state' before first boot."
+			fi
+		fi
+		start_vm_if_needed
+	else
+		set_vm_disk_first_boot_order
+		start_vm_if_needed
+	fi
 	wait_for_ssh
 
 	copy_repository
@@ -1020,7 +1762,7 @@ main() {
 		warn "Aggregate test runner returned exit code $test_rc."
 	fi
 	log "Host-side run log: $RUN_LOG"
-	log "Managed VM: $VM_NAME (powered off after this run; remove with ./scripts/run_tests_virtualbox.sh --destroy)."
+	log "Managed VM: $VM_NAME (powered off after this run; remove with MY42_TEST_VM_BACKEND=$VM_BACKEND ./scripts/run_tests_virtualbox.sh --destroy)."
 	return "$test_rc"
 }
 

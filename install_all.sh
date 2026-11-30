@@ -33,8 +33,9 @@ Install host packages and project dependencies on Debian/Ubuntu Linux.
 Run as your normal user; sudo is used only for apt, services and /usr/local/bin.
 Before installation, the script asks whether root/sudo access is available.
 A no/blank answer—or a non-interactive run without --yes—runs all repository
-test suites in an unattended Debian VirtualBox VM; no packages are installed
-on the host.
+test suites in an unattended Debian VM; no packages are installed on the host.
+The default backend is VirtualBox. Set MY42_TEST_VM_BACKEND=qemu to opt in to
+QEMU/KVM (requires qemu-system-x86_64, qemu-img, and access to /dev/kvm).
 
 Options:
   --yes                 Assume root/sudo access and skip interactive confirmations
@@ -54,6 +55,9 @@ MiniLibX (cloned to the existing git-ignored ./mlx path and installed under
 container runtime, minikube and kubectl, plus isolated project Python venvs. The
 Call Me Maybe environment includes PyTorch/Transformers and can be a large
 download. Model weights are not downloaded by this script.
+
+Rootless VM example (answer n at the prompt):
+  MY42_TEST_VM_BACKEND=qemu ./install_all.sh
 USAGE
 }
 
@@ -240,8 +244,8 @@ confirm_root_access() {
 		return 0
 	fi
 	if [[ ! -t 0 ]]; then
-		log 'Non-interactive run defaults the root/sudo question to no; starting the rootless VirtualBox test workflow.'
-		[[ -x "$ROOT_DIR/scripts/run_tests_virtualbox.sh" ]] || die 'The VirtualBox test runner is missing or not executable.'
+		log "Non-interactive run defaults the root/sudo question to no; starting the rootless VM test workflow (backend: ${MY42_TEST_VM_BACKEND:-virtualbox})."
+		[[ -x "$ROOT_DIR/scripts/run_tests_virtualbox.sh" ]] || die 'The rootless VM test runner is missing or not executable.'
 		exec "$ROOT_DIR/scripts/run_tests_virtualbox.sh"
 	fi
 	while true; do
@@ -250,8 +254,8 @@ confirm_root_access() {
 		case "$reply" in
 			[yY]|[yY][eE][sS]) return 0 ;;
 			[nN]|[nN][oO]|'')
-				log 'Root/sudo access was declined; no host packages will be installed.'
-				[[ -x "$ROOT_DIR/scripts/run_tests_virtualbox.sh" ]] || die 'The VirtualBox test runner is missing or not executable.'
+				log 'Root/sudo access was declined; no host packages will be installed before starting the rootless VM test workflow.'
+				[[ -x "$ROOT_DIR/scripts/run_tests_virtualbox.sh" ]] || die 'The rootless VM test runner is missing or not executable.'
 				exec "$ROOT_DIR/scripts/run_tests_virtualbox.sh"
 				;;
 			*) warn 'Please answer y or n.' ;;
