@@ -46,16 +46,29 @@ GOT="$(cd "$TMP/e02" && sh "$ROOT/shell01/ex03/count_files.sh" | tr -d ' ')"
 	|| ko "ex03 compte (obtenu: $GOT attendu: $EXP)"
 
 # --- ex04 : MAC.sh ---
-if command -v ifconfig >/dev/null 2>&1 && [ -n "$(ifconfig 2>/dev/null | grep ether)" ]; then
-	GOT="$(sh "$ROOT/shell01/ex04/MAC.sh")"
-	BAD="$(echo "$GOT" | grep -v -E '^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$')"
-	if [ -n "$GOT" ] && [ -z "$BAD" ]; then
-		ok "ex04 adresses MAC une par ligne"
-	else
-		ko "ex04 format MAC (lignes: $BAD)"
-	fi
+# Le script doit aussi fonctionner sans net-tools/ifconfig (cas courant en VM).
+GOT="$(sh "$ROOT/shell01/ex04/MAC.sh")"
+BAD="$(printf '%s\n' "$GOT" | grep -v -E '^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$')"
+if [ -n "$GOT" ] && [ -z "$BAD" ]; then
+	ok "ex04 adresses MAC une par ligne"
 else
-	echo "  \033[33mSKIP\033[0m ex04 (ifconfig indisponible ici)"
+	ko "ex04 format MAC (obtenu: $GOT; lignes invalides: $BAD)"
+fi
+
+# Force l'absence d'ifconfig dans PATH pour vérifier le fallback sysfs, sans
+# modifier la machine ni installer de paquet.
+if [ -d /sys/class/net ]; then
+	mkdir -p "$TMP/no-ifconfig"
+	GREP_BIN="$(command -v grep)"
+	SH_BIN="$(command -v sh)"
+	ln -s "$GREP_BIN" "$TMP/no-ifconfig/grep"
+	GOT="$(PATH="$TMP/no-ifconfig" "$SH_BIN" "$ROOT/shell01/ex04/MAC.sh")"
+	BAD="$(printf '%s\n' "$GOT" | grep -v -E '^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$')"
+	if [ -n "$GOT" ] && [ -z "$BAD" ]; then
+		ok "ex04 fallback sysfs sans ifconfig"
+	else
+		ko "ex04 fallback sysfs (obtenu: $GOT; lignes invalides: $BAD)"
+	fi
 fi
 
 # --- ex05 : fichier exotique ---
