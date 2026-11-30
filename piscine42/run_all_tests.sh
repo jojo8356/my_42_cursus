@@ -83,12 +83,32 @@ run_driver()
 	fi
 	RAN=$((RAN + 1))
 	log="$LOG_DIR/driver_$RAN.log"
-	if sh "$driver" >"$log" 2>&1; then
-		rc=0
+	if [ "$(basename "$driver")" = "test_rush02.sh" ]; then
+		# Stream Rush02's detailed progress while preserving its complete driver log.
+		status_file="$LOG_DIR/driver_$RAN.status"
+		(
+			sh "$driver"
+			driver_rc=$?
+			printf '%s\n' "$driver_rc" >"$status_file"
+			exit "$driver_rc"
+		) 2>&1 | tee "$log"
+		tee_rc=$?
+		if [ -r "$status_file" ]; then
+			rc="$(cat "$status_file")"
+		else
+			rc=125
+		fi
+		if [ "$tee_rc" -ne 0 ] && [ "$rc" -eq 0 ]; then
+			rc=$tee_rc
+		fi
 	else
-		rc=$?
+		if sh "$driver" >"$log" 2>&1; then
+			rc=0
+		else
+			rc=$?
+		fi
+		cat "$log"
 	fi
-	cat "$log"
 
 	counts="$(read_driver_counts "$log")"
 	set -- $counts

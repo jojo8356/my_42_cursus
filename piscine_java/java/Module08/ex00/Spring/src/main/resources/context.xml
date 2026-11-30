@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<beans xmlns="http://www.springframework.org/schema/beans"
+       xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+       xsi:schemaLocation="http://www.springframework.org/schema/beans https://www.springframework.org/schema/beans/spring-beans.xsd">
+  <bean id="preProcessorToUpper" class="fr._42.components.preprocessor.PreProcessorToUpperImpl"/>
+  <bean id="preProcessorToLower" class="fr._42.components.preprocessor.PreProcessorToLowerImpl"/>
+  <bean id="rendererStandard" class="fr._42.components.renderer.RendererStandardImpl">
+    <constructor-arg ref="preProcessorToUpper"/>
+  </bean>
+  <bean id="rendererErr" class="fr._42.components.renderer.RendererErrImpl">
+    <constructor-arg ref="preProcessorToLower"/>
+  </bean>
+  <bean id="printerWithPrefix" class="fr._42.components.printer.PrinterWithPrefixImpl">
+    <constructor-arg ref="rendererStandard"/>
+    <property name="prefix" value="Prefix"/>
+  </bean>
+  <bean id="printerWithDateTime" class="fr._42.components.printer.PrinterWithDateTimeImpl">
+    <constructor-arg ref="rendererErr"/>
+  </bean>
+</beans>

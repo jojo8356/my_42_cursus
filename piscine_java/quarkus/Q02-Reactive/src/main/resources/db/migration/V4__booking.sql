@@ -1,0 +1,6 @@
+CREATE TABLE booking (
+    id SERIAL PRIMARY KEY,
+    pool_id INTEGER NOT NULL REFERENCES pool(id),
+    email TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);

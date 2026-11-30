@@ -472,8 +472,10 @@ positive_count = re.compile(
     r'|\b([1-9]\d*)\s+tests?\s+failed\b',
     re.IGNORECASE,
 )
+passing_assertion = re.compile(r'^\s*\[PASS\](?:\s|$)', re.IGNORECASE)
 rejected = []
 for line_number, line in enumerate(text.splitlines(), start=1):
+    is_passing_assertion = passing_assertion.match(line) is not None
     skips = list(skip_marker.finditer(line))
     zero_skips = list(zero_skip.finditer(line))
     has_nonzero_skip = any(
@@ -482,7 +484,8 @@ for line_number, line in enumerate(text.splitlines(), start=1):
         for marker in skips
     )
     reasons = []
-    if severity_line.search(line):
+    # Passing assertions may quote expected stderr from negative tests (for example, "Error:").
+    if severity_line.search(line) and not is_passing_assertion:
         reasons.append('warning/error severity')
     if warning_type.search(line):
         reasons.append('Python warning type')
@@ -655,6 +658,15 @@ run_suite() {
 			[[ ! -x .venv/bin/python ]] || PATH="$PWD/.venv/bin:$PATH"
 			"$@"
 		) 2>&1 | tee "$log_file" | grep --line-buffered '^FTPRINTF_PROGRESS:'
+		rc=${PIPESTATUS[0]}
+	elif [[ "$id" == "get_next_line" ]]; then
+		# Relay phase percentages while keeping verbose tester output in the log.
+		(
+			cd -- "$cwd" || exit 125
+			reset_test_environment
+			[[ ! -x .venv/bin/python ]] || PATH="$PWD/.venv/bin:$PATH"
+			"$@"
+		) 2>&1 | tee "$log_file" | grep --line-buffered '^GNL_PROGRESS:'
 		rc=${PIPESTATUS[0]}
 	elif [[ "$id" == "piscine42" ]]; then
 		# Relay per-driver confirmation percentages without flooding the terminal.

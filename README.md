@@ -1,13 +1,13 @@
 <div align="center">
 
-# 42 Cursus — Systems Programming in C
+# 42 Cursus — Multi-language Project Portfolio
 
-**Complete 42 School Portfolio: Piscine 42 (C) · Piscine Python · A-Maze-ing · Libft · get_next_line · ft_printf · Minitalk · Born2beRoot · Inception · Pipex · So_long · Push_swap · FdF · Fract'ol · Minishell · Philosophers · Codexion · CPP Modules 00–09 · FT_Containers · Cub3D · NetPratice · MiniRT · FT_Transcendence · Exam Rank 02 · Exam Rank 03 · Exam Rank 04 · Exam Rank 05 · Exam Rank 06**
+**42 School portfolio: Piscine 42 (C) · Piscine Python · Piscine Java · Quarkus extension · A-Maze-ing · Pacman · Agent Smith · Call Me Maybe · RAG Against the Machine · The Answer Protocol · Libft · get_next_line · ft_printf · Minitalk · Born2beRoot · Inception · Pipex · So_long · Push_swap · FdF · Fract'ol · Minishell · Philosophers · Codexion · CPP Modules 00–09 · FT_Containers · Cub3D · NetPratice · MiniRT · FT_Transcendence · Exam Rank 02 · Exam Rank 03 · Exam Rank 04 · Exam Rank 05 · Exam Rank 06**
 
-[![Language: C](https://img.shields.io/badge/Language-C_(ISO_C89%2FC99)-00599C?style=flat-square&logo=c&logoColor=white)](https://en.cppreference.com/w/c)
-[![42 Norm](https://img.shields.io/badge/42_Norm-v4.1_Compliant-00BABC?style=flat-square)](https://github.com/42School/norminette)
-[![Compiler Flags](https://img.shields.io/badge/Flags--Wall_-Wextra_-Werror-success?style=flat-square)](#quality-assurance--engineering-standards)
-[![Memory Safety](https://img.shields.io/badge/Memory-0_Leaks_(ASan_%C2%B7_UBSan_%C2%B7_Valgrind)-brightgreen?style=flat-square)](#verification--test-suites)
+[![Primary language: C](https://img.shields.io/badge/Primary_language-C_(ISO_C89%2FC99)-00599C?style=flat-square&logo=c&logoColor=white)](https://en.cppreference.com/w/c)
+[![42 C Norm](https://img.shields.io/badge/42_C_Norm-v4.1_Compliant-00BABC?style=flat-square)](https://github.com/42School/norminette)
+[![C/C++ Compiler Flags](https://img.shields.io/badge/C%2FC%2B%2B_Flags--Wall_-Wextra_-Werror-success?style=flat-square)](#quality-assurance--engineering-standards)
+[![C/C++ Memory Safety](https://img.shields.io/badge/C%2FC%2B%2B_Memory-0_Leaks_(ASan_%C2%B7_UBSan_%C2%B7_Valgrind)-brightgreen?style=flat-square)](#verification--test-suites)
 [![Automated Assertions](https://img.shields.io/badge/Tests-57%2C000%2B_Passing-blue?style=flat-square)](#verification--test-suites)
 
 **[ 🇬🇧 English ](#-english-version) · [ 🇫🇷 Version Française ](#-version-française) · [ 📐 C Architecture Guide ](docs/C_PROJECT_ARCHITECTURE_GUIDE.md)**
@@ -20,13 +20,15 @@
 
 ### Overview
 
-**`my_42_cursus`** is a curated systems-programming monorepo containing my projects from **École 42** — from the intensive 4-week **C Piscine** and the **Python Piscine** through the **Common Core** curriculum. The portfolio spans pure-C systems engineering (**Libft**, **Minitalk**, **Pipex**, **Philosophers**, **Codexion**), algorithmic and Python work (**A-Maze-ing** maze generator, the **Piscine Python** modules 00–10), DevOps infrastructure (**Born2beRoot**, **Inception** Docker stack), and the C++/web tracks. Every project is written from scratch under strict constraints: **no standard high-level shortcuts**, **strict `-Wall -Wextra -Werror` compilation**, **42 Norm v4.1 compliance**, **deterministic error handling**, and **zero memory leaks**.
+**`my_42_cursus`** is a multi-language portfolio of projects from **École 42** — from the intensive **C Piscine** through the Common Core, Python, Java and Quarkus tracks. It includes low-level systems work in C/C++, algorithmic and Python projects (including **A-Maze-ing**, **Pacman**, **Agent Smith**, **Call Me Maybe**, **RAG Against the Machine** and **The Answer Protocol**), DevOps infrastructure, web applications and exam practice. Language-specific constraints apply: C/C++ coursework uses strict compiler flags and the 42 Norm where required; Python and Java projects include their own tests and run instructions. Test counts and validation claims are documented per project rather than generalized across languages.
 
-Beyond passing 42 evaluations, each repository module is structured according to professional C engineering conventions (see [`docs/C_PROJECT_ARCHITECTURE_GUIDE.md`](docs/C_PROJECT_ARCHITECTURE_GUIDE.md)) and backed by automated differential, unit, fault-injection, and sanitizer test suites totaling **over 57,000 automated test cases**.
+Project structure and verification are documented per track: the [`C architecture guide`](docs/C_PROJECT_ARCHITECTURE_GUIDE.md) covers C-specific conventions, while Python, Java, web and other projects provide language-specific setup and test instructions. Across the portfolio, the documented suites contain **over 57,000 automated test cases**; see each project’s verification notes for scope and prerequisites.
 
 ### Table of Contents
 
 - [Projects Matrix](#projects-matrix)
+- [Java & Quarkus Tracks](#java--quarkus-tracks)
+- [Applied Python, Games & AI](#applied-python-games--ai)
 - [Repository Architecture](#repository-architecture)
 - [Quick Start](#quick-start)
 - [Verification & Test Suites](#verification--test-suites)
@@ -90,6 +92,23 @@ foundations (Circle 1) to advanced concurrency (Circle 3) and the C++ track
 | **Algorithmic** | [**`a_maze_ing/`**](a_maze_ing/README.md) | `a_maze_ing` + `mazegen` package | Maze **generator, solver & visualizer**: `KEY=VALUE` config, DFS/Prim generation, BFS shortest path, hex wall-file output, terminal UI, hidden **"42"**, perfect-maze vs Pac-Man board | ✅ Prim algorithm · SEED · reusable `mazegen` (pip-installable) | **20 pytest tests** + independent maze analyzer (wall coherence, connectivity, 3×3 areas, loops, path optimality) |
 | **Algorithmic** | [**`fly_in/`**](fly_in/README.md) | `main.py` + `src/` | **Multi-drone routing simulation**: a fleet must cross a graph of zones (normal/priority/restricted/blocked) from a start hub to an end hub in the fewest turns, respecting zone & connection capacities and two-turn restricted flights. **Space-time Dijkstra with per-turn reservations**, strict parser, independent replay checker, colored terminal output | ✅ **Challenger map**: 43 turns (beats the 45-turn record) · all targets met | **205 tests** (parser fuzzing, planner, simulation, all 10 maps, stress) + flake8/mypy `--strict` |
 | **Piscine** | [**`django_pool/`**](django_pool/README.md) | Piscine Django (d00–d08) | Complete **Django Piscine**: web intro (HTML/CSS/JS), Python basics & OOP, Django base (projects, apps, templates, forms), Python libs, ORM & SQL (models, foreign keys, M2M), sessions & auth, advanced (generic views, template tags, i18n, tests), AJAX & WebSockets | ✅ All 9 modules | **9 module checkers** (d00–d08) + community & official testers |
+
+#### ☕ Java & Quarkus Tracks
+
+| Stage | Project | Deliverable | Key Systems Concepts | Bonus | Automated Verification |
+| :--- | :--- | :--- | :--- | :---: | :--- |
+| **Piscine** | [**`piscine_java/`**](piscine_java/README.md) | Modules00–09 · 40 exercises | Java foundations through sockets: OOP, collections, files, threads, JDBC, tests, reflection/ORM, Spring | — | Provenance, review notes and current JDK/Maven verification status in the project README |
+| **Community extension** | [**`piscine_java/quarkus/`**](piscine_java/README.md#quarkus-extension--separate-community-track) | Quarkus Q00–Q07 | REST, CDI, reactive PostgreSQL, Mutiny, transactions, OIDC and file handling | — | Standalone Q00–Q04 projects are present (Q02 also retains integration labs); Q05–Q07 remain pending |
+
+#### 🧪 Applied Python, Games & AI
+
+| Track | Project | Deliverable | Key Systems Concepts | Verification |
+| :--- | :--- | :--- | :--- | :--- |
+| **Game** | [**`pacman/`**](pacman/README.md) | Terminal Pacman | Pure game engine, generated maze, ghost pathfinding/personality, scoring, levels, curses UI and persistent high scores | **120 pytest tests** (rules, progression, config, scores and simulated curses interactions) |
+| **Agentic AI** | [**`agent_smith/`**](agent_smith/README.md) | MBPP / SWE-bench coding agent | Thought–code–observation loop, restricted Python sandbox, MCP tools, model/provider failover and Git patch workflow | **313 tests** (documented in project README) |
+| **Constrained decoding** | [**`call_me_maybe/`**](call_me_maybe/README.md) | JSON function-call generator | Qwen3 local LLM + token-level FSM/logit masking guarantees schema-conforming function-call JSON | **54 tests passed** with a mocked model and fake vocabulary; no model download required |
+| **Retrieval-augmented generation** | [**`rag/`**](rag/README.md) | Repository knowledge index + CLI | Python/Markdown chunking, BM25 and optional semantic/hybrid retrieval, incremental indexing, source-grounded answers and anti-hallucination fallback | **74 pytest tests passed**; optional LLM/API integrations are not needed by the core suite |
+| **Networked game** | [**`the_answer_protocol/`**](the_answer_protocol/README.md) | Multiplayer 42TAP adventure | TCP protocol, shared world, quests/combat/groups, terminal client and browser GUI | **252 tests passed**; 100% statement and branch coverage across `src/` |
 
 #### 🟣 Final Project — Web
 
@@ -196,6 +215,32 @@ my_42_cursus/
 │   ├── maps/                           # 9 mandatory + Challenger maps
 │   ├── tests/                          # 205-test suite (parser, planner, replay, maps, stress)
 │   └── Makefile                        # install/run/debug/clean/lint/lint-strict/test
+├── pacman/                             # Python terminal Pacman game (engine + curses UI)
+│   ├── src/                            # maze, game rules, ghost AI, config, high scores
+│   └── tests/                          # pytest, including simulated curses interactions
+├── agent_smith/                        # Agentic Python coding agent (MBPP + SWE-bench)
+│   ├── src/                            # agent loop, sandbox, MCP tools, LLM providers
+│   ├── data/                           # offline scripted demos and example configs/tasks
+│   └── tests/                          # 313 tests
+├── call_me_maybe/                      # Constrained JSON function calling with a local LLM
+│   ├── src/                            # token vocabulary, schema FSM and constrained decoder
+│   ├── llm_sdk/                        # provided small-model SDK
+│   └── tests/                          # mocked model + synthetic vocabulary
+├── rag/                                # Retrieval-augmented generation over code repositories
+│   ├── src/                            # chunking, BM25, vector store, retrieval, generation, indexing
+│   ├── data/config.ini.example         # example persistent configuration
+│   └── tests/                          # 74 pytest tests (index → search → answer → evaluate)
+├── the_answer_protocol/                # 42TAP multiplayer TCP text adventure
+│   ├── src/                            # protocol, authoritative state, server and clients
+│   ├── data/world.json                 # validated game world
+│   └── tests/                          # 252 tests, including socket and browser-protocol cases
+├── piscine_java/                       # Java Modules00–09 + community Quarkus extension
+│   ├── java/Module00/ .. Module09/      # 40 standard-curriculum exercises
+│   ├── quarkus/                         # standalone Q00–Q07 projects; Q00–Q04 present, Q05–Q07 pending
+│   ├── tests/run_tests.py               # Python contract runner for Java exercises
+│   ├── README.md                        # Java/Quarkus scope, commands and validation status
+│   ├── SOURCES.md                       # subject provenance, version and scope notes
+│   └── TEST_REVIEW.md                   # review of community test suites
 ├── fdf/                               # Rank 02 — miniLibX wireframe 3D terrain renderer
 │   ├── includes/                      # fdf.h (types, prototypes)
 │   ├── src/                           # parse, math, color, draw, render, hooks
@@ -307,7 +352,9 @@ my_42_cursus/
 
 #### Prerequisites
 - **OS**: Linux or macOS (POSIX-compliant)
-- **Toolchain**: `cc` (`gcc` or `clang`), `make`, `ar`, `python3` (for differential/IPC test runners)
+- **C/C++ toolchain**: `cc` (`gcc` or `clang`), `c++`, `make`, `ar`
+- **Python projects**: Python 3.10+; install each project's development requirements for tests
+- **Java / Quarkus**: JDK 17+ (`java` and `javac`) and Maven; Docker is needed for PostgreSQL Dev Services in Q02/Q04
 
 #### Clone & Build Any Project
 
@@ -404,10 +451,10 @@ python3 philosophers/tests/test_philo.py
 #   via the external Testeur-Codexion suite (./run_all_tests.sh <codexion dir> --no-valgrind)
 
 # Piscine Python: 44/44 reference checker (modules 00-08) + 65/65 home pytest (09-10 + structure)
-cd piscine_python && python3 -m pytest tests/
+(cd piscine_python && python3 -m pytest tests/)
 
 # A-Maze-ing: 20 pytest tests + independent maze analyzer
-cd a_maze_ing && python3 -m pytest tests/
+(cd a_maze_ing && python3 -m pytest tests/)
 
 # Fly-In: 205-test suite (parser fuzzing, planner, replay checker, maps, stress)
 make -C fly_in test
@@ -459,7 +506,24 @@ python3 exam_rank_05/tests/run_tests.py
 python3 exam_rank_06/tests/run_tests.py
 
 # FT_Transcendence: 147-test suite (engine, AI, bracket, API, security, student patterns)
-cd ft_transcendence && python3 tests/run_tests.py
+(cd ft_transcendence && python3 tests/run_tests.py)
+
+# Applied Python projects
+python3 -m pytest pacman/tests/ -v
+python3 -m pytest agent_smith/tests/ -v
+python3 -m pytest rag/tests/ -v
+make -C call_me_maybe test
+make -C the_answer_protocol test
+
+# Java standard track contract runner (a full JDK is needed for compile/run checks)
+python3 piscine_java/tests/run_tests.py
+
+# Quarkus projects (Maven; Q02/Q04 database tests may require Docker/PostgreSQL)
+mvn -f piscine_java/quarkus/Q00-REST/pom.xml test
+mvn -f piscine_java/quarkus/Q01-CDI/pom.xml test
+mvn -f piscine_java/quarkus/Q02-Reactive/pom.xml test
+mvn -f piscine_java/quarkus/Q03-Mutiny/pom.xml test
+mvn -f piscine_java/quarkus/Q04-Transactions/pom.xml test
 ```
 
 ---
@@ -478,13 +542,15 @@ cd ft_transcendence && python3 tests/run_tests.py
 
 ### Présentation
 
-**`my_42_cursus`** est le monorepo regroupant l'ensemble de mes projets réalisés à l'**École 42** — de la **Piscine C** et de la **Piscine Python** jusqu'aux projets du **Tronc Commun (*Common Core*)**. Le portfolio couvre l'ingénierie système en C pur (**Libft**, **Minitalk**, **Pipex**, **Philosophes**, **Codexion**), le travail algorithmique et Python (générateur de labyrinthe **A-Maze-ing**, les modules **Piscine Python** 00–10), l'infrastructure DevOps (**Born2beRoot**, stack Docker **Inception**), ainsi que les tracks C++ et web. Chaque projet est développé intégralement à partir de zéro selon des contraintes d'ingénierie strictes : compilation sous **`-Wall -Wextra -Werror`**, respect intégral de la **Norme 42 v4.1**, gestion défensive des erreurs et **zéro fuite mémoire**.
+**`my_42_cursus`** est un portfolio multilingue regroupant des projets de l'**École 42** — de la **Piscine C** au Tronc Commun, avec des pistes Python, Java et Quarkus. Il réunit programmation système en C/C++, algorithmique et projets Python (dont **A-Maze-ing**, **Pacman**, **Agent Smith**, **Call Me Maybe**, **RAG Against the Machine** et **The Answer Protocol**), infrastructure DevOps, applications web et préparation aux examens. Les contraintes sont propres à chaque sujet : la Norme 42 et les options strictes de compilation s'appliquent aux projets concernés, tandis que les projets Python/Java documentent leurs propres dépendances et validations.
 
-Chaque projet est structuré proprement selon les standards de l'industrie adaptés aux règles de la Moulinette 42 (voir le guide complet [`docs/C_PROJECT_ARCHITECTURE_GUIDE.md`](docs/C_PROJECT_ARCHITECTURE_GUIDE.md)) et validé par plus de **57 000 tests automatisés** (tests unitaires, différentiels face à la `glibc`, injection de pannes `malloc`, AddressSanitizer, UBSan et Valgrind).
+Les conventions d'architecture et les résultats de tests sont documentés par piste : le [`guide d'architecture C`](docs/C_PROJECT_ARCHITECTURE_GUIDE.md) concerne les projets C, et les autres langages disposent de leurs propres consignes. Les suites recensées dans le portfolio dépassent **57 000 cas de test automatisés** ; le périmètre et les prérequis sont précisés dans chaque README de projet.
 
 ### Sommaire
 
 - [Catalogue des projets](#catalogue-des-projets)
+- [Pistes Java & Quarkus](#pistes-java--quarkus)
+- [Projets Python, jeux & IA](#projets-python-jeux--ia)
 - [Architecture du dépôt](#architecture-du-dépôt)
 - [Démarrage rapide](#démarrage-rapide)
 - [Lancer les suites de tests](#lancer-les-suites-de-tests)
@@ -549,6 +615,23 @@ track C++ (cercle 4) — complétés par les recueils d'examen **Exam Rank**.
 | **Algorithmique** | [**`fly_in/`**](fly_in/README.md) | `main.py` + `src/` | **Simulation de routage multi-drones** : une flotte doit traverser un graphe de zones (normal/priorité/restreint/bloqué) d'un hub de départ à un hub d'arrivée en le minimum de tours, en respectant les capacités de zones & connexions et les vols restreints à 2 tours. **Dijkstra espace-temps avec réservations**, parser strict, checker de relecture indépendant, sortie terminale colorée | ✅ **Carte Challenger** : 43 tours (bat le record de 45) · tous les cibles atteints | **205 tests** (fuzzing parser, planificateur, simulation, les 10 cartes, stress) + flake8/mypy `--strict` |
 | **Piscine** | [**`django_pool/`**](django_pool/README.md) | Piscine Django (d00–d08) | **Piscine Django** complète : intro web (HTML/CSS/JS), Python de base & POO, base Django (projets, apps, templates, forms), librairies Python, ORM & SQL (models, clés étrangères, M2M), sessions & auth, avancé (vues génériques, tags templates, i18n, tests), AJAX & WebSockets | ✅ Les 9 modules | **9 checkers de module** (d00–d08) + testeurs communautaires & officiels |
 
+#### ☕ Pistes Java & Quarkus
+
+| Étape | Projet | Livrable | Compétences clés | Bonus | Validation automatisée |
+| :--- | :--- | :--- | :--- | :---: | :--- |
+| **Piscine** | [**`piscine_java/`**](piscine_java/README.md) | Modules00–09 · 40 exercices | Java des fondamentaux aux sockets : POO, collections, fichiers, threads, JDBC, tests, réflexion/ORM, Spring | — | Sources, revue des tests et état des validations JDK/Maven dans le README dédié |
+| **Extension communautaire** | [**`piscine_java/quarkus/`**](piscine_java/README.md#quarkus-extension--separate-community-track) | Quarkus Q00–Q07 | REST, CDI, PostgreSQL réactif, Mutiny, transactions, OIDC et fichiers | — | Projets autonomes Q00–Q04 présents (Q02 conserve aussi des laboratoires d'intégration) ; Q05–Q07 restent à développer |
+
+#### 🧪 Projets Python, jeux & IA
+
+| Piste | Projet | Livrable | Compétences clés | Validation |
+| :--- | :--- | :--- | :--- | :--- |
+| **Jeu** | [**`pacman/`**](pacman/README.md) | Pacman en terminal | Moteur pur, labyrinthe généré, pathfinding/personnalité des fantômes, score, niveaux, interface curses et meilleurs scores persistés | **120 tests pytest** (règles, progression, config, scores et curses simulé) |
+| **IA agentique** | [**`agent_smith/`**](agent_smith/README.md) | Agent de code MBPP / SWE-bench | Boucle pensée–code–observation, sandbox Python restreint, outils MCP, bascule de modèles/providers et patch Git | **313 tests** (indiqués dans son README) |
+| **Décodage contraint** | [**`call_me_maybe/`**](call_me_maybe/README.md) | Générateur d'appels de fonctions JSON | Petit LLM local Qwen3, FSM au niveau token et masquage des logits pour garantir le JSON conforme au schéma | **54 tests réussis** avec modèle mocké et vocabulaire synthétique ; aucun modèle à télécharger |
+| **Génération augmentée par recherche (RAG)** | [**`rag/`**](rag/README.md) | Index de connaissances + CLI | Chunking Python/Markdown, BM25 et recherche sémantique/hybride optionnelle, indexation incrémentale, réponses ancrées dans les sources et garde-fou anti-hallucination | **74 tests pytest réussis** ; aucun LLM ni service externe requis pour la suite du cœur |
+| **Jeu en réseau** | [**`the_answer_protocol/`**](the_answer_protocol/README.md) | Aventure multijoueur 42TAP | Protocole TCP, monde partagé, quêtes/combat/groupes, client terminal et interface navigateur | **252 tests réussis** ; 100 % de couverture instructions et branches dans `src/` |
+
 #### 🟣 Projet final — Web
 
 | Étape | Projet | Livrable | Compétences clés | Bonus | Validation automatisée |
@@ -577,6 +660,12 @@ Le dépôt est organisé sans aucun fichier binaire parasite (`.o`, `.a`, exécu
 - **`piscine42/`** préserve des dossiers `exXX/` strictement purs (prêts pour la Moulinette) et déporte l'intégralité des bancs d'essai dans `piscine42/tests/`.
 - **`piscine_python/`** est la **Piscine Python** (modules 00–10) : fondamentaux, POO, exceptions, collections, E/S, ABC, import/packages, patterns, env & dépendances, validation Pydantic v2, programmation fonctionnelle. Validée par un **checker de référence 44/44** (modules 00–08) et une **suite pytest maison 65/65** (modules 09–10 + structure).
 - **`django_pool/`** est la **Piscine Django** (modules d00–d08) : intro web (HTML/CSS/JS), Python de base & POO, base Django (projets, apps, templates, forms), librairies Python, ORM & SQL (models, clés étrangères, M2M), sessions & auth, avancé (vues génériques, tags templates, i18n, tests), AJAX & WebSockets. Validée par **9 checkers de module** (d00–d08) + testeurs communautaires & officiels.
+- **`piscine_java/`** réunit les **Modules Java00–09** (40 exercices) et documente sources, périmètre et tests dans `SOURCES.md` et `TEST_REVIEW.md`. La piste Quarkus séparée est une extension communautaire, **non officielle** : les projets autonomes Q00–Q04 sont présents (Q02 conserve aussi des laboratoires d'intégration), tandis que Q05–Q07 restent à développer. Aucun build Maven Quarkus n'a encore été exécuté dans l'environnement actuel.
+- **`pacman/`** contient un Pacman terminal en Python : moteur de jeu sans I/O, labyrinthe, IA des fantômes, règles de score/niveaux et interface curses. Validé par **120 tests pytest** couvrant aussi l'interface avec des entrées simulées.
+- **`agent_smith/`** est un agent de programmation Python pour **MBPP** et **SWE-bench** : boucle Thought–Code–Observation, sandbox restreint, outils MCP, adaptateurs LLM et production de patch Git. Validé par **313 tests pytest**.
+- **`call_me_maybe/`** explore le **décodage contraint** pour générer des appels de fonctions JSON avec Qwen3 : une FSM masque les logits des tokens incompatibles au schéma ; sa suite comporte **54 tests** avec un modèle mocké et un vocabulaire synthétique.
+- **`rag/`** est un moteur **RAG** pour dépôts de code : chunking Python/Markdown, BM25, recherche sémantique et hybride optionnelle, indexation incrémentale et réponses ancrées dans les sources. Validé par **74 tests pytest** sans LLM ni service externe.
+- **`the_answer_protocol/`** est une aventure multijoueur 42TAP sur TCP, avec serveur à état partagé, client terminal et GUI navigateur. Le runtime est basé sur la bibliothèque standard ; **252 tests** passent avec **100 % de couverture instructions/branches** sur `src/`.
 - **`a_maze_ing/`** est le **générateur, solveur et visualiseur de labyrinthes** : parsing `KEY=VALUE`, génération DFS/Prim, plus court chemin BFS, sortie hexadécimale, UI terminale, « 42 » caché, labyrinthe parfait vs Pac-Man. Le cœur génératif est isolé dans le package **`mazegen`** (réutilisable, installable via pip). Validée par **20 tests pytest** + un analyseur de labyrinthe indépendant.
 - **`inception/`** est l'infrastructure **DevOps** : stack **Docker Compose** NGINX (TLS) + WordPress/php-fpm + MariaDB (images depuis Debian bookworm, secrets via Docker secrets) + services bonus (Adminer, Redis, FTP, site perso). Validée par une **suite statique de 58 tests** (YAML, Dockerfiles, compose, Nginx, php-fpm, MariaDB, `.env`).
 - **`ft_services/`** est le cluster **DevOps** : déploiement automatique d'un **cluster Kubernetes** (minikube + MetalLB) de micro-services, un pod par service, images construites depuis **Alpine** avec Dockerfiles maison (Nginx SSL, WordPress, MariaDB, FTPS, phpMyAdmin) + bonus (Grafana, InfluxDB, Telegraf, SSH). Validée par une **suite statique de 73 tests** (syntaxe shell, Dockerfiles, nginx, WordPress, MySQL, manifestes k8s, ConfigMap/Secret, probes).
@@ -602,6 +691,10 @@ Pour aller plus loin sur l'organisation professionnelle d'un projet C en entrepr
 ---
 
 ### Démarrage rapide
+
+Les prérequis dépendent du projet : chaîne C/C++ (`cc`, `c++`, `make`), Python 3.10+
+avec les dépendances de développement du projet, ou JDK 17+ et Maven pour Java/Quarkus.
+Docker est nécessaire aux Dev Services PostgreSQL des projets Q02 et Q04.
 
 ```bash
 git clone https://github.com/jojo8356/my_42_cursus.git
@@ -695,10 +788,10 @@ python3 philosophers/tests/test_philo.py
 #   via le testeur externe Testeur-Codexion (./run_all_tests.sh <dir codexion> --no-valgrind)
 
 # Piscine Python : 44/44 checker de référence (00-08) + 65/65 pytest maison (09-10 + structure)
-cd piscine_python && python3 -m pytest tests/
+(cd piscine_python && python3 -m pytest tests/)
 
 # A-Maze-ing : 20 tests pytest + analyseur de labyrinthe indépendant
-cd a_maze_ing && python3 -m pytest tests/
+(cd a_maze_ing && python3 -m pytest tests/)
 
 # Fly-In : suite de 205 tests (fuzzing parser, planificateur, checker de relecture, cartes, stress)
 make -C fly_in test
@@ -750,7 +843,24 @@ python3 exam_rank_05/tests/run_tests.py
 python3 exam_rank_06/tests/run_tests.py
 
 # FT_Transcendence : suite 147 tests (moteur, IA, bracket, API, sécurité, patterns étudiants)
-cd ft_transcendence && python3 tests/run_tests.py
+(cd ft_transcendence && python3 tests/run_tests.py)
+
+# Projets Python complémentaires
+python3 -m pytest pacman/tests/ -v
+python3 -m pytest agent_smith/tests/ -v
+python3 -m pytest rag/tests/ -v
+make -C call_me_maybe test
+make -C the_answer_protocol test
+
+# Piscine Java : runner contractuel (JDK complet requis pour compiler/exécuter)
+python3 piscine_java/tests/run_tests.py
+
+# Projets Quarkus (Maven ; tests PostgreSQL Q02/Q04 peuvent nécessiter Docker)
+mvn -f piscine_java/quarkus/Q00-REST/pom.xml test
+mvn -f piscine_java/quarkus/Q01-CDI/pom.xml test
+mvn -f piscine_java/quarkus/Q02-Reactive/pom.xml test
+mvn -f piscine_java/quarkus/Q03-Mutiny/pom.xml test
+mvn -f piscine_java/quarkus/Q04-Transactions/pom.xml test
 ```
 
 ---
