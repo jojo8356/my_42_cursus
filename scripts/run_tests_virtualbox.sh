@@ -1428,6 +1428,13 @@ diagnose_guest_docker() {
 	log 'Collecting Docker group, socket, service, and daemon diagnostics from the Debian guest.'
 	ssh_guest 'bash -s' 2>&1 <<'REMOTE_DIAGNOSTICS' | tee -a "$RUN_LOG" || true
 set +e
+PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${PATH:-}"
+export PATH
+printf 'Guest PATH: %s\n' "$PATH"
+printf '\n=== Docker CLI package and executable ===\n'
+command -v docker
+ls -l /usr/bin/docker /usr/local/bin/docker /usr/sbin/docker 2>&1
+dpkg-query -W docker.io docker-cli docker-ce-cli 2>&1
 printf '\n=== Guest identity and Docker group ===\n'
 id
 getent group docker
@@ -1454,7 +1461,7 @@ REMOTE_DIAGNOSTICS
 
 install_guest_dependencies() {
 	log 'Installing the complete test toolchain inside Debian. This can take a while on the first run.'
-	local command="cd '$REMOTE_ROOT' && PATH=\"\$HOME/.local/bin:\$PATH\" bash ./install_all.sh --yes --runtime docker --skip-vm"
+	local command="cd '$REMOTE_ROOT' && PATH=\"\$HOME/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:\$PATH\" bash ./install_all.sh --yes --runtime docker --skip-vm"
 	run_ssh_logged "$command" || die "Guest dependency installation failed; see $RUN_LOG."
 
 	# Docker is needed by the repository's Quarkus tests. Make it reachable from
@@ -1465,7 +1472,7 @@ install_guest_dependencies() {
 		|| die 'Could not start Docker inside the Debian guest.'
 	local attempt
 	for ((attempt = 0; attempt < 24; attempt++)); do
-		if ssh_guest 'docker info >/dev/null 2>&1'; then
+		if ssh_guest 'PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:$PATH; export PATH; docker info >/dev/null 2>&1'; then
 			log 'Docker daemon is reachable by the guest test account.'
 			return 0
 		fi
@@ -1492,7 +1499,7 @@ run_all_suites() {
 	if ((PISCINE_PYTHON_TESTER_STAGED)); then
 		env_prefix+=" PISCINE_PYTHON_TESTER='$REMOTE_EXTERNAL_DIR/piscine_python'"
 	fi
-	local command="cd '$REMOTE_ROOT' && PATH=\"\$HOME/.local/bin:\$PATH\"${env_prefix} bash ./run_all_test.sh --with-vm --with-quarkus --with-external --strict-skips --rerun-all"
+	local command="cd '$REMOTE_ROOT' && PATH=\"\$HOME/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:\$PATH\"${env_prefix} bash ./run_all_test.sh --with-vm --with-quarkus --with-external --strict-skips --rerun-all"
 	log 'Running all repository suites, including Born2BeRoot VM tests, Quarkus modules, and configured external checkers.'
 	log 'Strict skip handling is enabled: any omitted suite or missing prerequisite makes the aggregate run fail.'
 	run_ssh_logged "$command"
