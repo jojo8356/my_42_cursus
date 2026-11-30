@@ -33,6 +33,18 @@
 ** output file is unwritable. That is why the opens live in the children.
 */
 
+static void	px_child_fail(const char *context, char **argv, int fd, int pfd[2])
+{
+	if (context)
+		px_error(context, NULL, EXIT_USAGE);
+	px_free_tab(argv);
+	if (fd >= 0)
+		close(fd);
+	close(pfd[0]);
+	close(pfd[1]);
+	exit(EXIT_USAGE);
+}
+
 static void	px_child_first(char *infile, char *cmd, int pfd[2], char **envp)
 {
 	int		fd;
@@ -40,23 +52,17 @@ static void	px_child_first(char *infile, char *cmd, int pfd[2], char **envp)
 
 	signal(SIGPIPE, SIG_DFL);
 	if (!*infile)
-	{
 		errno = ENOENT;
-		fd = -1;
-	}
-	else
+	fd = -1;
+	if (*infile)
 		fd = open(infile, O_RDONLY);
 	if (fd < 0)
-	{
-		px_error(infile, NULL, EXIT_USAGE);
-		close(pfd[1]);
-		close(pfd[0]);
-		exit(EXIT_USAGE);
-	}
+		px_child_fail(infile, NULL, -1, pfd);
 	argv = px_split(cmd, ' ');
-	if (!argv || dup2(fd, STDIN_FILENO) < 0
-		|| dup2(pfd[1], STDOUT_FILENO) < 0)
-		exit(EXIT_USAGE);
+	if (!argv)
+		px_child_fail(NULL, NULL, fd, pfd);
+	if (dup2(fd, STDIN_FILENO) < 0 || dup2(pfd[1], STDOUT_FILENO) < 0)
+		px_child_fail(NULL, argv, fd, pfd);
 	close(fd);
 	close(pfd[0]);
 	close(pfd[1]);
@@ -70,22 +76,17 @@ static void	px_child_second(char *outfile, char *cmd, int pfd[2], char **envp)
 
 	signal(SIGPIPE, SIG_DFL);
 	if (!*outfile)
-	{
 		errno = ENOENT;
-		fd = -1;
-	}
-	else
+	fd = -1;
+	if (*outfile)
 		fd = open(outfile, O_WRONLY | O_CREAT | O_TRUNC, 0644);
 	if (fd < 0)
-	{
-		px_error(outfile, NULL, EXIT_USAGE);
-		close(pfd[0]);
-		exit(EXIT_USAGE);
-	}
+		px_child_fail(outfile, NULL, -1, pfd);
 	argv = px_split(cmd, ' ');
-	if (!argv || dup2(pfd[0], STDIN_FILENO) < 0
-		|| dup2(fd, STDOUT_FILENO) < 0)
-		exit(EXIT_USAGE);
+	if (!argv)
+		px_child_fail(NULL, NULL, fd, pfd);
+	if (dup2(pfd[0], STDIN_FILENO) < 0 || dup2(fd, STDOUT_FILENO) < 0)
+		px_child_fail(NULL, argv, fd, pfd);
 	close(fd);
 	close(pfd[0]);
 	close(pfd[1]);

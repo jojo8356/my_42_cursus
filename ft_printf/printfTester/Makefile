@@ -12,7 +12,8 @@ MANDATORY		= c s p d i u x upperx percent mix
 BONUS			= minus 0 dot sharp space +
 
 TEST_CXX	?= $(shell if command -v clang++ >/dev/null 2>&1; then echo clang++; elif command -v c++ >/dev/null 2>&1; then echo c++; else echo g++; fi)
-CXXFLAGS	= -g3 -ldl -std=c++11 -I utils/ -I.. $(addprefix -I, $(shell find .. -regex ".*/.*\.h" | grep -oh ".*/"))
+# Dynamic format strings are intentional in the printf comparison harness.
+CXXFLAGS	= -g3 -ldl -std=c++11 -Wno-format-security -I utils/ -I.. $(addprefix -I, $(shell find .. -regex ".*/.*\.h" | grep -oh ".*/"))
 
 TEST_NUMBER := $(wordlist 2, $(words $(MAKECMDGOALS)), $(MAKECMDGOALS))
 $(eval $(TEST_NUMBER):;@:)

@@ -31,9 +31,11 @@ Usage: ./install_all.sh [options]
 
 Install host packages and project dependencies on Debian/Ubuntu Linux.
 Run as your normal user; sudo is used only for apt, services and /usr/local/bin.
+Before installation, the script asks whether root/sudo access is available;
+answering no exits before any installation changes are made.
 
 Options:
-  --yes                 Do not ask for confirmation before installing
+  --yes                 Assume root/sudo access and skip interactive confirmations
   --dry-run             Print the planned packages/downloads/venvs; make no changes
   --runtime auto|docker|podman
                         Select exactly one container runtime (default: auto)
@@ -218,6 +220,37 @@ print_command() {
 	printf '+'
 	printf ' %q' "$@"
 	printf '\n'
+}
+
+confirm_root_access() {
+	local reply
+
+	if [[ $DRY_RUN -eq 1 ]]; then
+		log 'Dry-run: root/sudo access check skipped.'
+		return 0
+	fi
+	if [[ $EUID -eq 0 ]]; then
+		log 'Root access is available (running as root).'
+		return 0
+	fi
+	if [[ $ASSUME_YES -eq 1 ]]; then
+		log 'Assuming root/sudo access is available (--yes).'
+		return 0
+	fi
+	if [[ ! -t 0 ]]; then
+		die 'Non-interactive install: pass --yes to assume root/sudo access is available.'
+	fi
+	while true; do
+		printf '\nRoot/sudo access available for this installation? [y/N] '
+		IFS= read -r reply || die 'Unable to read the root/sudo availability answer.'
+		case "$reply" in
+			[yY]|[yY][eE][sS]) return 0 ;;
+			[nN]|[nN][oO]|'')
+				die 'Root/sudo access is required for system packages; no changes were made.'
+				;;
+			*) warn 'Please answer y or n.' ;;
+		esac
+	done
 }
 
 confirm_install() {
@@ -494,6 +527,7 @@ install_kubernetes_tools() {
 }
 
 main() {
+	confirm_root_access
 	log "Host: ${PRETTY_NAME:-Debian/Ubuntu Linux}"
 	log "Hypervisor available before installation: $SELECTED_HYPERVISOR"
 	log "Container runtime selected for this run: $SELECTED_RUNTIME"

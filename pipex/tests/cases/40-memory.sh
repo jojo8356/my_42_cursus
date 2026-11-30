@@ -72,6 +72,12 @@ clean_run "3 commands"           "$TMP/pipex_b" "$TMP/in" cat cat "wc -l" "$TMP/
 clean_run "8 commands"           "$TMP/pipex_b" "$TMP/in" cat cat cat cat cat cat cat "wc -c" "$TMP/o"
 clean_run "unknown in the middle" "$TMP/pipex_b" "$TMP/in" cat "not-a-command" cat "$TMP/o"
 clean_run "missing infile (bonus)" "$TMP/pipex_b" "$TMP/nope" cat cat "$TMP/o"
+mkdir "$TMP/outdir"
+clean_run "bonus redirection failure" "$TMP/pipex_b" "$TMP/in" "sleep 0" cat "$TMP/outdir"
+clean_run "unknown first command (bonus)" "$TMP/pipex_b" "$TMP/in" "not-a-command" cat "$TMP/o"
+clean_run "unknown last command (bonus)" "$TMP/pipex_b" "$TMP/in" cat "not-a-command" "$TMP/o"
+clean_run "empty first command (bonus)" "$TMP/pipex_b" "$TMP/in" "" cat "$TMP/o"
+clean_run "empty last command (bonus)" "$TMP/pipex_b" "$TMP/in" cat "" "$TMP/o"
 
 echo "== 5. Bonus part, here_doc =="
 clean_run "here_doc nominal"     "$TMP/pipex_b" here_doc END cat "wc -l" "$TMP/h" < "$TMP/here"
