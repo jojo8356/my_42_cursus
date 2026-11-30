@@ -11,6 +11,8 @@ umask 077
 ROOT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 VM_NAME="${MY42_TEST_VM_NAME:-my42-cursus-tests-$(id -u)}"
 VM_HOSTNAME="${MY42_TEST_VM_HOSTNAME:-${VM_NAME//[^A-Za-z0-9-]/-}}"
+VM_DOMAIN="${MY42_TEST_VM_DOMAIN:-test}"
+VM_FQDN="$VM_HOSTNAME.$VM_DOMAIN"
 VM_USER="${MY42_TEST_VM_USER:-my42test}"
 VM_RAM_MB="${MY42_TEST_VM_RAM_MB:-4096}"
 VM_CPUS="${MY42_TEST_VM_CPUS:-2}"
@@ -86,7 +88,8 @@ be reused. Remove it with --destroy. Debian ISO and run logs are kept separately
 Environment overrides:
   MY42_TEST_VM_ISO          Use a local Debian amd64 netinst ISO
   MY42_TEST_VM_NAME         Managed VM name (default: my42-cursus-tests-<uid>)
-  MY42_TEST_VM_HOSTNAME     Guest Debian hostname (default: VM name, sanitized)
+  MY42_TEST_VM_HOSTNAME     Guest Debian hostname label (default: VM name, sanitized)
+  MY42_TEST_VM_DOMAIN       Guest DNS domain (default: test; VirtualBox needs an FQDN)
   MY42_TEST_VM_RAM_MB       Guest RAM in MiB (default: 4096)
   MY42_TEST_VM_CPUS         Guest vCPUs (default: 2)
   MY42_TEST_VM_DISK_MB      Dynamic guest disk size in MiB (default: 81920)
@@ -122,7 +125,15 @@ if [[ ! "$VM_NAME" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
 	exit 2
 fi
 if [[ ! "$VM_HOSTNAME" =~ ^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$ ]]; then
-	printf '[vbox-tests] ERROR: invalid Debian guest hostname: %s\n' "$VM_HOSTNAME" >&2
+	printf '[vbox-tests] ERROR: invalid Debian guest hostname label: %s\n' "$VM_HOSTNAME" >&2
+	exit 2
+fi
+if [[ ! "$VM_DOMAIN" =~ ^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$ ]]; then
+	printf '[vbox-tests] ERROR: invalid Debian guest DNS domain: %s\n' "$VM_DOMAIN" >&2
+	exit 2
+fi
+if ((${#VM_FQDN} > 253)); then
+	printf '[vbox-tests] ERROR: guest FQDN is longer than 253 characters: %s\n' "$VM_FQDN" >&2
 	exit 2
 fi
 if [[ ! "$VM_USER" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]]; then
@@ -582,7 +593,7 @@ create_vm() {
 		"--iso=$ISO_PATH"
 		"--user=$VM_USER"
 		"--full-user-name=42 repository test runner"
-		"--hostname=$VM_HOSTNAME"
+		"--hostname=$VM_FQDN"
 		--locale=en_US
 		--country=FR
 		--time-zone=UTC
@@ -913,7 +924,7 @@ print_dry_run() {
   Host:              no apt/sudo/package installation
   VirtualBox:        Debian unattended guest (VirtualBox 7+ on x86_64)
   VM name:           $VM_NAME
-  Guest hostname:    $VM_HOSTNAME
+  Guest hostname:    $VM_FQDN
   VM storage:        $STATE_DIR
   Guest account:     $VM_USER (dedicated ed25519 SSH key, key-only SSH)
   Guest resources:   ${VM_RAM_MB} MiB RAM, $VM_CPUS vCPU, ${VM_DISK_MB} MiB dynamic disk
