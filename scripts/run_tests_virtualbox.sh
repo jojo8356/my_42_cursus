@@ -1424,6 +1424,34 @@ copy_external_testers() {
 		|| die 'Could not copy configured external checker scripts into the Debian guest.'
 }
 
+diagnose_guest_docker() {
+	log 'Collecting Docker group, socket, service, and daemon diagnostics from the Debian guest.'
+	ssh_guest 'bash -s' 2>&1 <<'REMOTE_DIAGNOSTICS' | tee -a "$RUN_LOG" || true
+set +e
+printf '\n=== Guest identity and Docker group ===\n'
+id
+getent group docker
+printf '\n=== Docker socket ===\n'
+for socket in /run/docker.sock /var/run/docker.sock; do
+	if [[ -e "$socket" ]]; then
+		stat -Lc '%A %a %U:%G %n' "$socket"
+	else
+		printf 'Missing: %s\n' "$socket"
+	fi
+done
+printf '\n=== Docker service state ===\n'
+sudo -n systemctl status docker --no-pager -l
+printf '\n=== Docker daemon as the guest user ===\n'
+docker info
+printf '\n=== Docker daemon with the docker group ===\n'
+sg docker -c 'docker info'
+printf '\n=== Docker daemon via sudo ===\n'
+sudo -n docker info
+printf '\n=== Recent Docker service journal ===\n'
+sudo -n journalctl -u docker -n 50 --no-pager
+REMOTE_DIAGNOSTICS
+}
+
 install_guest_dependencies() {
 	log 'Installing the complete test toolchain inside Debian. This can take a while on the first run.'
 	local command="cd '$REMOTE_ROOT' && PATH=\"\$HOME/.local/bin:\$PATH\" bash ./install_all.sh --yes --runtime docker --skip-vm"
@@ -1443,7 +1471,8 @@ install_guest_dependencies() {
 		fi
 		sleep 5
 	done
-	die 'Docker is not reachable from the guest test account; Quarkus container-backed suites cannot run.'
+	diagnose_guest_docker
+	die "Docker is not reachable from the guest test account; see $RUN_LOG for guest diagnostics. Quarkus container-backed suites cannot run."
 }
 
 run_ssh_logged() {
