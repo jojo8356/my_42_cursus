@@ -88,7 +88,7 @@ make test
 | `test_render` | 914 | Per-pixel rendering, determinism, deep zoom, full image |
 | `test_thread` | 7 | Multithreaded determinism, multi-fractal threading |
 
-All tests run headless (no X11 required).
+All tests run headless; a test-only MLX shim avoids requiring X11 or an external MiniLibX installation.
 
 ## Architecture
 
@@ -114,6 +114,7 @@ fract-ol/
 │   ├── test_args.c         # Argument parsing
 │   ├── test_render.c       # Rendering pipeline
 │   ├── test_thread.c       # Multithreading
+│   ├── stubs/mlx.h         # Test-only header, no external MLX needed
 │   └── run_tests.sh        # Test orchestrator
 ├── Makefile
 └── README.md

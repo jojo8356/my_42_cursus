@@ -64,7 +64,7 @@ make
 make test
 ```
 
-1077 tests sur 6 suites (sans X11 requis) :
+1077 tests sur 6 suites (sans X11 ni installation externe de MiniLibX) :
 
 | Suite | Tests | Couverture |
 |-------|-------|------------|
