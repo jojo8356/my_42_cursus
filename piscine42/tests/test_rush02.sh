@@ -38,7 +38,7 @@ tcase()
 {
 	name="$1"; want="$2"; shift 2
 	progress_start "$name"
-	got="$(cd "$D" && ./rush-02 "$@" 2>&1)"
+	got="$(cd "$D" && ./rush-02 "$@" </dev/null 2>&1)"
 	if [ "$got" = "$want" ]; then
 		PASS=$((PASS + 1))
 	else

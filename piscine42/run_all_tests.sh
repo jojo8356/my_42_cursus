@@ -69,10 +69,21 @@ print_progress()
 	current_percent="$(percentage "$3" "$current_total_checks")"
 	driver_percent="$(percentage "$DRIVER_PASSED" "$RAN")"
 	check_percent="$(percentage "$CHECKS_PASSED" "$total_checks")"
-	printf 'PISCINE42_PROGRESS: [%d/%d] %s — %s; ce driver %d/%d (%s%%), cumul %d/%d (%s%%), drivers %d/%d (%s%%), SKIP: %d\n' \
+	suite_percent="$(percentage "$RAN" "$DRIVER_TOTAL")"
+	printf 'PISCINE42_PROGRESS: [%d/%d] %s — %s; ce driver %d/%d (%s%%), cumul %d/%d (%s%%), drivers confirmés %d/%d (%s%%), parcours %d/%d (%s%%), SKIP: %d\n' \
 		"$RAN" "$DRIVER_TOTAL" "$1" "$2" "$3" "$current_total_checks" \
 		"$current_percent" "$CHECKS_PASSED" "$total_checks" "$check_percent" \
-		"$DRIVER_PASSED" "$RAN" "$driver_percent" "$CHECKS_SKIPPED"
+		"$DRIVER_PASSED" "$RAN" "$driver_percent" "$RAN" "$DRIVER_TOTAL" \
+		"$suite_percent" "$CHECKS_SKIPPED"
+}
+
+print_driver_start()
+{
+	completed_drivers=$((RAN - 1))
+	completed_percent="$(percentage "$completed_drivers" "$DRIVER_TOTAL")"
+	printf 'PISCINE42_PROGRESS: [%d/%d] %s — démarrage; parcours %d/%d (%s%%), étape en cours 0%%\n' \
+		"$RAN" "$DRIVER_TOTAL" "$1" "$completed_drivers" "$DRIVER_TOTAL" \
+		"$completed_percent"
 }
 
 run_driver()
@@ -83,6 +94,8 @@ run_driver()
 	fi
 	RAN=$((RAN + 1))
 	log="$LOG_DIR/driver_$RAN.log"
+	driver_name="$(basename "$driver" .sh | sed 's/^test_//')"
+	print_driver_start "$driver_name"
 	if [ "$(basename "$driver")" = "test_rush02.sh" ]; then
 		# Stream Rush02's detailed progress while preserving its complete driver log.
 		status_file="$LOG_DIR/driver_$RAN.status"
@@ -128,7 +141,7 @@ run_driver()
 		FAILED=$((FAILED + 1))
 		status="FAIL (code $rc)"
 	fi
-	print_progress "$(basename "$driver" .sh | sed 's/^test_//')" "$status" \
+	print_progress "$driver_name" "$status" \
 		"$driver_checks_passed" "$driver_checks_failed"
 }
 
