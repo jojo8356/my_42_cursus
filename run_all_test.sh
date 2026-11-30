@@ -814,7 +814,7 @@ main() {
 	run_suite fdf 'FdF (tests headless)' "$ROOT_DIR/fdf" bash tests/run_tests.sh
 	run_suite fract-ol "Fract'ol (tests headless)" "$ROOT_DIR/fract-ol" bash tests/run_tests.sh
 	run_suite push_swap 'Push_swap (suite complète)' "$ROOT_DIR/push_swap" \
-		bash tests/run_tests.sh
+		bash run_tests.sh
 	run_suite minishell 'Minishell' "$ROOT_DIR/minishell" bash tests/run_tests.sh
 	run_suite philosophers 'Philosophers (mandatory + bonus)' "$ROOT_DIR/philosophers" \
 		python3 tests/test_philo.py
