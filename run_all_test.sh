@@ -460,6 +460,10 @@ failure_line = re.compile(
     r'|^\s*(?:fail(?:ed|ure)?)\b',
     re.IGNORECASE,
 )
+zero_failure_summary = re.compile(
+    r'^\s*(?:failed|failures?)\s*[:=]\s*0(?:\s*/\s*\d+)?\s*$',
+    re.IGNORECASE,
+)
 skip_marker = re.compile(r'\b(?:skip(?:ped)?|ignor(?:ed|e|ee|é|ée))\b', re.IGNORECASE)
 zero_skip = re.compile(
     r'\b0\s+(?:skip(?:ped)?|skips)\b'
@@ -489,7 +493,7 @@ for line_number, line in enumerate(text.splitlines(), start=1):
         reasons.append('warning/error severity')
     if warning_type.search(line):
         reasons.append('Python warning type')
-    if failure_line.search(line):
+    if failure_line.search(line) and not zero_failure_summary.match(line):
         reasons.append('failure marker')
     if has_nonzero_skip:
         reasons.append('skip marker')

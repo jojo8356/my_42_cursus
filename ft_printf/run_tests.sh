@@ -98,6 +98,9 @@ if [ "$FULL" = "1" ]; then
         # Tripouille uses tput; run it with a known terminfo entry rather than
         # inheriting TERM=dumb from a non-interactive test runner.
         export TERM=xterm
+        if ! command -v valgrind >/dev/null 2>&1; then
+            echo "valgrind not installed -> Tripouille runs without its optional leak checker"
+        fi
         mandatory_tests=(c s p d i u x upperx percent mix)
         bonus_tests=(minus 0 dot sharp space +)
         TRIPOUILLE_TOTAL=$((${#mandatory_tests[@]} + ${#bonus_tests[@]}))

@@ -19,6 +19,8 @@
 # define title(s) {std::ostringstream ss; ss << FG_LGRAY << s; write(1, ss.str().c_str(), ss.str().size());}
 using namespace std;
 
+extern bool testFailed;
+
 void check(bool succes);
 void mcheck(void * p, size_t required_size);
 

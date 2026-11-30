@@ -23,6 +23,7 @@ extern int iTest;
 extern int testNumber;
 extern char * testName;
 extern bool showTest;
+extern bool testFailed;
 int pipeOut, stdOut;
 
 int createCompletionPipe(int pipefd[2])
@@ -76,6 +77,8 @@ int waitForChild(pid_t child, int completionFd)
 		if (errno != EINTR)
 			return (-1);
 	}
+	if (!WIFEXITED(status) || WEXITSTATUS(status) != EXIT_SUCCESS)
+		return (-1);
 	return (1);
 }
 
@@ -146,7 +149,7 @@ void print(const char * s, Args... args)
 		else
 			check(!strcmp(ft_printfStr, printfStr) && printfRet == ft_printfRet);
 		showLeaks();
-		exit(EXIT_SUCCESS);
+		exit(testFailed ? EXIT_FAILURE : EXIT_SUCCESS);
 	}
 	else
 	{
@@ -160,9 +163,13 @@ void print(const char * s, Args... args)
 				cout << FG_BLUE << "ft_printf: " << FG_RED << "[TIMEOUT]" << ENDL;
 			else
 				cout << FG_RED << iTest << ".TIMEOUT ";
+			exit(EXIT_FAILURE);
 		}
 		else if (waitResult < 0)
-			throw std::runtime_error("poll()/waitpid() failed");
+		{
+			cerr << "Tripouille test child failed or was interrupted" << endl;
+			exit(EXIT_FAILURE);
+		}
 		if (showTest)
 			exit(EXIT_SUCCESS);
 	}	
@@ -225,7 +232,7 @@ void checkn(const char * s, Args... args)
 		else
 			check(!strcmp(ft_printfStr, printfStr) && printfRet == ft_printfRet && printfn == ft_printfn);
 		showLeaks();
-		exit(EXIT_SUCCESS);
+		exit(testFailed ? EXIT_FAILURE : EXIT_SUCCESS);
 	}
 	else
 	{
@@ -239,9 +246,13 @@ void checkn(const char * s, Args... args)
 				cout << FG_BLUE << "ft_printf: " << FG_RED << "[TIMEOUT]" << ENDL;
 			else
 				cout << FG_RED << iTest << ".TIMEOUT ";
+			exit(EXIT_FAILURE);
 		}
 		else if (waitResult < 0)
-			throw std::runtime_error("poll()/waitpid() failed");
+		{
+			cerr << "Tripouille test child failed or was interrupted" << endl;
+			exit(EXIT_FAILURE);
+		}
 		if (showTest)
 			exit(EXIT_SUCCESS);
 	}	
