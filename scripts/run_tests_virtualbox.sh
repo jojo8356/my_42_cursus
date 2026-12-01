@@ -89,6 +89,12 @@ LOCK_HELD=0
 HOST_CACHE_RESTORED=0
 HOST_CACHE_SOURCE_FILE=''
 CACHE_SYNC_ATTEMPTED=0
+GUEST_SSH_READY=0
+# Sticky safety flags: cleanup must not touch a VM after a lock/unknown-state result.
+VBOX_SESSION_LOCKED=0
+VBOX_SESSION_BLOCKED=0
+VBOX_VM_STARTED_THIS_RUN=0
+VBOX_LAST_OUTPUT=''
 
 log() {
 	local message="[$LOG_TAG] $*"
@@ -231,13 +237,17 @@ vm_uuid() {
 }
 
 vm_state() {
-	local info
+	local info state
 	if [[ "$VM_BACKEND" == qemu ]]; then
 		qemu_vm_state
 		return
 	fi
-	info="$("$VBOX_BIN" showvminfo "$VM_NAME" --machinereadable 2>/dev/null)" || return 0
-	sed -n 's/^VMState="\([^"]*\)"$/\1/p' <<< "$info" | head -n 1
+	if ! info="$("$VBOX_BIN" showvminfo "$VM_NAME" --machinereadable 2>/dev/null)"; then
+		printf 'unknown\n'
+		return 0
+	fi
+	state="$(sed -n 's/^VMState="\([^"]*\)"$/\1/p' <<< "$info" | head -n 1)"
+	printf '%s\n' "${state:-unknown}"
 }
 
 check_managed_vm() {
@@ -245,7 +255,13 @@ check_managed_vm() {
 	[[ -s "$VM_UUID_FILE" ]] || die "Virtual machine '$VM_NAME' exists but is not managed by this script; refusing to modify it."
 	expected="$(<"$VM_UUID_FILE")"
 	actual="$(vm_uuid)"
-	[[ -n "$actual" && "$actual" == "$expected" ]] || die "The saved VM identity does not match '$VM_NAME'; inspect $STATE_DIR before continuing."
+	if [[ -z "$actual" ]]; then
+		if [[ "$VM_BACKEND" == virtualbox ]]; then
+			die "VBoxManage could not read the identity of VM '$VM_NAME'. It may be locked by another session or in transition; wait for that session and rerun. Refusing to modify the VM."
+		fi
+		die "Could not read the identity of managed VM '$VM_NAME'; inspect $STATE_DIR before continuing."
+	fi
+	[[ "$actual" == "$expected" ]] || die "The saved VM identity does not match '$VM_NAME'; inspect $STATE_DIR before continuing."
 	if [[ "$VM_BACKEND" == qemu ]]; then
 		[[ "$expected" =~ ^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$ ]] || die "Invalid QEMU VM identity marker in $VM_UUID_FILE."
 		if ((!DESTROY)); then
@@ -792,42 +808,148 @@ destination.chmod(0o600)
 PY
 }
 
+vbox_session_lock_error() {
+	grep -Eqi 'already locked .*session|locked .*session|being (locked|unlocked)|VBOX_E_INVALID_OBJECT_STATE' <<< "$1"
+}
+
+vbox_session_lock_diagnostic() {
+	printf "VirtualBox reports that VM '%s' is locked by another session (or is being unlocked). The owning process cannot be identified safely. Stopping here: no further SSH/cache operation, boot-order change, power-off, or unregister will be attempted. Close the owning VirtualBox session or wait for its operation to finish, then rerun. No session was forcibly unlocked." "$VM_NAME"
+}
+
+vbox_state_unavailable_diagnostic() {
+	printf "VirtualBox did not return a reliable state for VM '%s'. It may be busy or in a session transition; refusing to start or modify it. Check the VM in VirtualBox, wait for any operation to finish, and rerun. No further SSH or cache synchronization will be initiated." "$VM_NAME"
+}
+
+vbox_try() {
+	local rc
+	if VBOX_LAST_OUTPUT="$("$VBOX_BIN" "$@" 2>&1)"; then
+		rc=0
+	else
+		rc=$?
+	fi
+	if [[ -n "$VBOX_LAST_OUTPUT" ]]; then
+		if ((rc == 0)); then
+			printf '%s\n' "$VBOX_LAST_OUTPUT"
+		else
+			printf '%s\n' "$VBOX_LAST_OUTPUT" >&2
+		fi
+		[[ -z "$RUN_LOG" ]] || printf '%s\n' "$VBOX_LAST_OUTPUT" >> "$RUN_LOG"
+	fi
+	if ((rc != 0)) && vbox_session_lock_error "$VBOX_LAST_OUTPUT"; then
+		VBOX_SESSION_LOCKED=1
+		VBOX_SESSION_BLOCKED=1
+	fi
+	return "$rc"
+}
+
 run_vbox() {
 	local rc
-	set +e
-	"$VBOX_BIN" "$@" 2>&1 | tee -a "$RUN_LOG"
-	rc=${PIPESTATUS[0]}
-	set -e
+	if vbox_try "$@"; then
+		return 0
+	else
+		rc=$?
+	fi
+	if ((VBOX_SESSION_LOCKED)); then
+		die "$(vbox_session_lock_diagnostic)"
+	fi
 	return "$rc"
 }
 
 start_vm_or_explain() {
-	local failure_message="$1"
-	if run_vbox startvm "$VM_NAME" --type headless; then
+	local failure_message="$1" state rc output
+	state="$(vm_state)"
+	case "$state" in
+		running)
+			if ((VBOX_VM_STARTED_THIS_RUN)); then
+				log "VM '$VM_NAME' was started by this run and is already running."
+				return 0
+			fi
+			VBOX_SESSION_BLOCKED=1
+			die "VM '$VM_NAME' is already running in VirtualBox, so it may belong to another session. The runner will not attach over SSH or shut it down; close that session or power off the VM yourself, then rerun."
+			;;
+		poweroff|aborted) ;;
+		unknown|'')
+			VBOX_SESSION_BLOCKED=1
+			die "$(vbox_state_unavailable_diagnostic)"
+			;;
+		*)
+			VBOX_SESSION_BLOCKED=1
+			die "VirtualBox VM '$VM_NAME' is in state '$state'; refusing to change or start it while that session state is unresolved. Stop or wait for the VM in VirtualBox, then rerun."
+			;;
+	esac
+	if vbox_try startvm "$VM_NAME" --type headless; then
+		VBOX_SESSION_LOCKED=0
+		VBOX_SESSION_BLOCKED=0
+		VBOX_VM_STARTED_THIS_RUN=1
 		return 0
+	else
+		rc=$?
 	fi
-	if grep -Eqi 'VERR_VMX_IN_VMX_ROOT_MODE|VT-x is being used by another hypervisor|AMD-V is being used by another hypervisor' "$RUN_LOG"; then
+	if ((VBOX_SESSION_LOCKED)); then
+		die "$(vbox_session_lock_diagnostic)"
+	fi
+	output="$VBOX_LAST_OUTPUT"
+	if grep -Eqi 'VERR_VMX_IN_VMX_ROOT_MODE|VT-x is being used by another hypervisor|AMD-V is being used by another hypervisor' <<< "$output"; then
 		die 'VirtualBox cannot start because KVM or another hypervisor owns VT-x/AMD-V on this host. This rootless workflow will not change host kernel modules; stop the conflicting hypervisor and ask an administrator to unload the matching KVM module (kvm_intel or kvm_amd, then kvm), or use a host where VirtualBox can access hardware virtualization.'
 	fi
-	die "$failure_message"
+	((rc == 0)) || die "$failure_message"
 }
 
 set_vm_disk_first_boot_order() {
+	local state
 	[[ "$VM_BACKEND" == virtualbox ]] || return 0
 	[[ -f "$VM_READY_FILE" ]] || return 0
-	[[ "$(vm_state)" != running ]] || return 0
-	run_vbox modifyvm "$VM_NAME" --boot1 disk --boot2 none --boot3 none --boot4 none \
-		|| warn 'Could not set the installed Debian disk as the VM first-boot device.'
+	state="$(vm_state)"
+	case "$state" in
+		running|starting)
+			if ((VBOX_VM_STARTED_THIS_RUN)); then return 0; fi
+			VBOX_SESSION_BLOCKED=1
+			warn "VM '$VM_NAME' is already active; leaving its boot order untouched."
+			return 1
+			;;
+		poweroff|aborted) ;;
+		unknown|'')
+			VBOX_SESSION_BLOCKED=1
+			warn "$(vbox_state_unavailable_diagnostic)"
+			return 1
+			;;
+		*)
+			VBOX_SESSION_BLOCKED=1
+			warn "VirtualBox VM '$VM_NAME' is in state '$state'; leaving its boot order untouched."
+			return 1
+			;;
+	esac
+	if vbox_try modifyvm "$VM_NAME" --boot1 disk --boot2 none --boot3 none --boot4 none; then
+		return 0
+	fi
+	if ((VBOX_SESSION_LOCKED)); then
+		warn "$(vbox_session_lock_diagnostic)"
+		return 1
+	fi
+	warn 'Could not set the installed Debian disk as the VM first-boot device.'
+	return 0
 }
 
 run_vbox_unattended() {
-	local rc
-	set +e
-	"$VBOX_BIN" "$@" 2>&1 \
-		| sed -E 's/^([[:space:]]*(user[-_]?password|admin[-_]?password|password)[[:space:]]*=[[:space:]]*).*/\1[redacted]/I' \
-		| tee -a "$RUN_LOG"
-	rc=${PIPESTATUS[0]}
-	set -e
+	local rc output redacted
+	if output="$("$VBOX_BIN" "$@" 2>&1)"; then
+		rc=0
+	else
+		rc=$?
+	fi
+	if [[ -n "$output" ]]; then
+		redacted="$(sed -E 's/^([[:space:]]*(user[-_]?password|admin[-_]?password|password)[[:space:]]*=[[:space:]]*).*/\1[redacted]/I' <<< "$output")"
+		if ((rc == 0)); then
+			printf '%s\n' "$redacted"
+		else
+			printf '%s\n' "$redacted" >&2
+		fi
+		printf '%s\n' "$redacted" >> "$RUN_LOG"
+	fi
+	if ((rc != 0)) && vbox_session_lock_error "$output"; then
+		VBOX_SESSION_LOCKED=1
+		VBOX_SESSION_BLOCKED=1
+	fi
 	return "$rc"
 }
 
@@ -1252,7 +1374,12 @@ create_vm() {
 		"${UNATTENDED_PASSWORD_FLAGS[@]}"
 	)
 	log 'Preparing the unattended Debian installation. The guest password is passed through a private file and is not printed.'
-	run_vbox_unattended "${unattended_args[@]}" || die 'VBoxManage unattended install failed.'
+	if ! run_vbox_unattended "${unattended_args[@]}"; then
+		if ((VBOX_SESSION_LOCKED)); then
+			die "$(vbox_session_lock_diagnostic)"
+		fi
+		die 'VBoxManage unattended install failed.'
+	fi
 	start_vm_or_explain 'Could not start the unattended Debian installation.'
 }
 
@@ -1276,11 +1403,28 @@ ensure_port_forwarding() {
 		fi
 		return 0
 	fi
-	if [[ "$state" == saved || "$state" == paused ]]; then
-		"$VBOX_BIN" controlvm "$VM_NAME" poweroff >/dev/null 2>&1 || true
-		state="$(vm_state)"
-	fi
-	if [[ "$state" != running ]] && ! port_is_free "$HOST_PORT"; then
+	case "$state" in
+		running|starting)
+			if ((VBOX_VM_STARTED_THIS_RUN)); then return 0; fi
+			VBOX_SESSION_BLOCKED=1
+			die "VM '$VM_NAME' is already active in VirtualBox and was not started by this run. Refusing to attach over SSH or change its NAT settings; close that session or power off the VM yourself, then rerun."
+			;;
+		poweroff|aborted)
+			if ((VBOX_VM_STARTED_THIS_RUN)); then
+				VBOX_SESSION_BLOCKED=1
+				die "VM '$VM_NAME' stopped unexpectedly after this run started it; refusing to change its NAT settings."
+			fi
+			;;
+		unknown|'')
+			VBOX_SESSION_BLOCKED=1
+			die "$(vbox_state_unavailable_diagnostic)"
+			;;
+		*)
+			VBOX_SESSION_BLOCKED=1
+			die "VirtualBox VM '$VM_NAME' is in state '$state'; refusing to power it off or change its NAT settings. Resolve the VM state in VirtualBox, then rerun."
+			;;
+	esac
+	if ! port_is_free "$HOST_PORT"; then
 		local old_port="$HOST_PORT"
 		HOST_PORT="$(choose_host_port)" || die 'Could not allocate a replacement localhost SSH port.'
 		run_vbox modifyvm "$VM_NAME" --natpf1 delete ssh \
@@ -1318,17 +1462,55 @@ start_vm_if_needed() {
 	fi
 	case "$state" in
 		running)
-			log "VM '$VM_NAME' is already running."
+			if ((VBOX_VM_STARTED_THIS_RUN)); then
+				log "VM '$VM_NAME' is running after being started by this run."
+				return 0
+			fi
+			VBOX_SESSION_BLOCKED=1
+			die "VM '$VM_NAME' is already running in VirtualBox and was not started by this run. Refusing to attach over SSH or shut it down; close that session or power off the VM yourself, then rerun."
 			;;
-		poweroff|aborted|'')
+		starting)
+			if ((!VBOX_VM_STARTED_THIS_RUN)); then
+				VBOX_SESSION_BLOCKED=1
+				die "VM '$VM_NAME' is already starting in VirtualBox and was not started by this run. Wait for the session to finish, then rerun."
+			fi
+			for ((attempt = 0; attempt < 30; attempt++)); do
+				state="$(vm_state)"
+				case "$state" in
+					running) return 0 ;;
+					starting) sleep 1 ;;
+					unknown|'')
+						VBOX_SESSION_BLOCKED=1
+						die "$(vbox_state_unavailable_diagnostic)"
+						;;
+					*)
+						VBOX_SESSION_BLOCKED=1
+						die "VM '$VM_NAME' changed to state '$state' while starting; refusing further operations."
+						;;
+				esac
+			done
+			VBOX_SESSION_BLOCKED=1
+			die "VM '$VM_NAME' did not reach the running state after starting. No SSH or cache synchronization will be attempted."
+			;;
+		poweroff|aborted)
+			if ((VBOX_VM_STARTED_THIS_RUN)); then
+				VBOX_SESSION_BLOCKED=1
+				die "VM '$VM_NAME' stopped unexpectedly after this run started it; refusing to start it a second time."
+			fi
 			start_vm_or_explain "Could not start VM '$VM_NAME'."
 			;;
-		saved|paused)
-			warn "VM was in state '$state'; powering it off before a clean boot."
-			run_vbox controlvm "$VM_NAME" poweroff || true
-			start_vm_or_explain "Could not restart VM '$VM_NAME'."
+		unknown|'')
+			VBOX_SESSION_BLOCKED=1
+			die "$(vbox_state_unavailable_diagnostic)"
 			;;
-		*) die "Unsupported VirtualBox VM state '$state'." ;;
+		saved|paused)
+			VBOX_SESSION_BLOCKED=1
+			die "VM '$VM_NAME' is in state '$state'. The runner will not power it off or discard its state; resolve it in VirtualBox, then rerun."
+			;;
+		*)
+			VBOX_SESSION_BLOCKED=1
+			die "Unsupported VirtualBox VM state '$state'; refusing to change it or attempt SSH."
+			;;
 	esac
 }
 
@@ -1348,6 +1530,7 @@ wait_for_ssh() {
 		if ssh_guest 'sudo -n true' >/dev/null 2>&1; then
 			log 'The Debian guest is reachable over the localhost-only SSH forward.'
 			VM_PROVISION_COMPLETE=1
+			GUEST_SSH_READY=1
 			printf '%s\n' "$(vm_uuid)" > "$VM_READY_FILE"
 			chmod 600 "$VM_READY_FILE"
 			return 0
@@ -1385,6 +1568,14 @@ PY
 
 sync_suite_cache_to_guest() {
 	local remote_tmp source_file bootstrap_tmp
+	if ((!GUEST_SSH_READY)); then
+		warn 'Guest SSH has not been verified; refusing to synchronize the host cache.'
+		return 1
+	fi
+	if ((VBOX_SESSION_BLOCKED)); then
+		warn 'VirtualBox session access is blocked; refusing to synchronize the host cache.'
+		return 1
+	fi
 	if [[ -e "$HOST_RUN_CACHE_FILE" || -L "$HOST_RUN_CACHE_FILE" ]]; then
 		source_file="$HOST_RUN_CACHE_FILE"
 	elif [[ -e "$LEGACY_HOST_RUN_CACHE_FILE" || -L "$LEGACY_HOST_RUN_CACHE_FILE" ]]; then
@@ -1434,6 +1625,14 @@ sync_suite_cache_to_guest() {
 
 sync_suite_cache_from_guest() {
 	local tmp_file
+	if ((!GUEST_SSH_READY)); then
+		warn 'Guest SSH was not verified; skipping guest-to-host cache synchronization.'
+		return 0
+	fi
+	if ((VBOX_SESSION_BLOCKED)); then
+		warn 'VirtualBox session access is blocked; skipping guest-to-host cache synchronization.'
+		return 0
+	fi
 	CACHE_SYNC_ATTEMPTED=1
 	if ! mkdir -p -- "$HOST_PROJECT_CACHE_DIR" || ! chmod 700 "$HOST_PROJECT_CACHE_DIR"; then
 		warn 'Could not prepare the shared host project-cache directory; guest results were not mirrored.'
@@ -1698,35 +1897,88 @@ shutdown_vm() {
 		return 0
 	fi
 	[[ -n "$VBOX_BIN" ]] || return 0
-	state="$(vm_state)"
-	if [[ "$state" != running ]]; then
-		set_vm_disk_first_boot_order
+	if ((VBOX_SESSION_BLOCKED)); then
+		warn 'VirtualBox access is blocked; leaving the VM and its session untouched.'
+		return 1
+	fi
+	if ((!VBOX_VM_STARTED_THIS_RUN)); then
+		log "Leaving VM '$VM_NAME' running because this run did not start its VirtualBox session."
 		return 0
 	fi
+	state="$(vm_state)"
+	case "$state" in
+		poweroff|aborted)
+			set_vm_disk_first_boot_order || warn 'Could not safely set the VM boot order during cleanup.'
+			return 0
+			;;
+		running) ;;
+		unknown|'')
+			VBOX_SESSION_BLOCKED=1
+			warn "$(vbox_state_unavailable_diagnostic)"
+			return 1
+			;;
+		*)
+			VBOX_SESSION_BLOCKED=1
+			warn "VM '$VM_NAME' is in state '$state'; cleanup will not change its power or boot order."
+			return 1
+			;;
+	esac
 	log "Shutting down VM '$VM_NAME' (the VM disk and installed dependencies are retained)."
 	ssh_guest 'sudo -n systemctl poweroff' >/dev/null 2>&1 || true
 	for ((attempt = 0; attempt < 30; attempt++)); do
 		state="$(vm_state)"
-		if [[ "$state" != running ]]; then
-			set_vm_disk_first_boot_order
-			return 0
-		fi
-		sleep 2
+		case "$state" in
+			poweroff|aborted)
+				set_vm_disk_first_boot_order || warn 'Could not safely set the VM boot order after shutdown.'
+				return 0
+				;;
+			running|stopping) sleep 2 ;;
+			unknown|'')
+				VBOX_SESSION_BLOCKED=1
+				warn "$(vbox_state_unavailable_diagnostic)"
+				return 1
+				;;
+			*)
+				VBOX_SESSION_BLOCKED=1
+				warn "VM '$VM_NAME' entered state '$state' while shutting down; leaving it untouched."
+				return 1
+				;;
+		esac
 	done
-	"$VBOX_BIN" controlvm "$VM_NAME" acpipowerbutton >/dev/null 2>&1 || true
+	if ((VBOX_SESSION_BLOCKED)); then return 1; fi
+	if ! vbox_try controlvm "$VM_NAME" acpipowerbutton; then
+		if ((VBOX_SESSION_LOCKED)); then
+			warn "$(vbox_session_lock_diagnostic)"
+		else
+			warn 'Could not request a VirtualBox ACPI shutdown; leaving the VM running.'
+		fi
+		return 1
+	fi
 	for ((attempt = 0; attempt < 15; attempt++)); do
 		state="$(vm_state)"
-		if [[ "$state" != running ]]; then
-			set_vm_disk_first_boot_order
-			return 0
-		fi
-		sleep 2
+		case "$state" in
+			poweroff|aborted)
+				set_vm_disk_first_boot_order || warn 'Could not safely set the VM boot order after shutdown.'
+				return 0
+				;;
+			running|stopping) sleep 2 ;;
+			unknown|'')
+				VBOX_SESSION_BLOCKED=1
+				warn "$(vbox_state_unavailable_diagnostic)"
+				return 1
+				;;
+			*)
+				VBOX_SESSION_BLOCKED=1
+				warn "VM '$VM_NAME' entered state '$state' while shutting down; leaving it untouched."
+				return 1
+				;;
+		esac
 	done
 	warn "The VM remains running; shut it down in VirtualBox when convenient."
 }
 
 cleanup() {
-	local exit_code=$?
+	local exit_code=$? state
 	trap - EXIT
 	if [[ "$VM_BACKEND" == qemu ]]; then
 		if ((VM_CREATED_THIS_RUN && ! VM_PROVISION_COMPLETE && ! KEEP_FAILED_VM)); then
@@ -1745,30 +1997,84 @@ cleanup() {
 			rm -rf -- "$QEMU_INSTALLER_DIR"
 		fi
 	else
-		if ((VM_CREATED_THIS_RUN && ! VM_PROVISION_COMPLETE && ! KEEP_FAILED_VM)); then
-			# Remove an incomplete first-boot VM after setup errors, but never remove
-			# a VM explicitly retained for diagnosis after an SSH timeout.
-			if [[ -n "$VBOX_BIN" ]]; then
-				"$VBOX_BIN" controlvm "$VM_NAME" poweroff >/dev/null 2>&1 || true
-				if "$VBOX_BIN" unregistervm "$VM_NAME" --delete >/dev/null 2>&1; then
-					rm -f -- "$VM_UUID_FILE" "$VM_READY_FILE" "$SSH_PORT_FILE" "$GUEST_PASSWORD_FILE"
-					log "Removed incomplete VM '$VM_NAME' after the setup failure; the verified Debian ISO and run logs were retained."
-				else
-					warn "Could not unregister incomplete VM '$VM_NAME'; ownership metadata and guest credentials were kept under $STATE_DIR so --destroy can retry."
-				fi
-			else
+		if ((VBOX_SESSION_BLOCKED)); then
+			warn 'Skipping VirtualBox cleanup, guest access, cache synchronization, and power changes to preserve the existing VM session.'
+		elif ((VM_CREATED_THIS_RUN && ! VM_PROVISION_COMPLETE && ! KEEP_FAILED_VM)); then
+			if [[ -z "$VBOX_BIN" ]]; then
 				warn "Could not clean up incomplete VM '$VM_NAME' because VBoxManage is unavailable; inspect $STATE_DIR."
+			else
+				state="$(vm_state)"
+				case "$state" in
+					poweroff|aborted) ;;
+					running)
+						if ! vbox_try controlvm "$VM_NAME" poweroff; then
+							VBOX_SESSION_BLOCKED=1
+							if ((VBOX_SESSION_LOCKED)); then
+								warn "$(vbox_session_lock_diagnostic)"
+							else
+								warn "Could not stop incomplete VM '$VM_NAME'; leaving its files and ownership metadata intact."
+							fi
+						fi
+						;;
+					unknown|'')
+						VBOX_SESSION_BLOCKED=1
+						warn "$(vbox_state_unavailable_diagnostic)"
+						;;
+					*)
+						VBOX_SESSION_BLOCKED=1
+						warn "VM '$VM_NAME' is in state '$state'; leaving it registered and untouched."
+						;;
+				esac
+				if ((!VBOX_SESSION_BLOCKED)); then
+					if vbox_try unregistervm "$VM_NAME" --delete; then
+						rm -f -- "$VM_UUID_FILE" "$VM_READY_FILE" "$SSH_PORT_FILE" "$GUEST_PASSWORD_FILE"
+						log "Removed incomplete VM '$VM_NAME' after the setup failure; the verified Debian ISO and run logs were retained."
+					else
+						if ((VBOX_SESSION_LOCKED)); then
+							warn "$(vbox_session_lock_diagnostic)"
+						else
+							warn "Could not unregister incomplete VM '$VM_NAME'; ownership metadata and guest credentials were kept under $STATE_DIR so --destroy can retry."
+						fi
+					fi
+				fi
 			fi
 		elif ((VM_CREATED_THIS_RUN && KEEP_FAILED_VM)); then
-			"$VBOX_BIN" controlvm "$VM_NAME" poweroff >/dev/null 2>&1 || true
+			if [[ -n "$VBOX_BIN" ]]; then
+				state="$(vm_state)"
+				case "$state" in
+					running)
+						if ! vbox_try controlvm "$VM_NAME" poweroff; then
+							VBOX_SESSION_BLOCKED=1
+							if ((VBOX_SESSION_LOCKED)); then
+								warn "$(vbox_session_lock_diagnostic)"
+							else
+								warn "Could not power off the incomplete VM '$VM_NAME'; leaving it for diagnosis."
+							fi
+						fi
+						;;
+					poweroff|aborted) ;;
+					unknown|'')
+						VBOX_SESSION_BLOCKED=1
+						warn "$(vbox_state_unavailable_diagnostic)"
+						;;
+					*)
+						VBOX_SESSION_BLOCKED=1
+						warn "VM '$VM_NAME' is in state '$state'; leaving it untouched for diagnosis."
+						;;
+				esac
+			fi
 			warn "Keeping the incomplete managed VM '$VM_NAME' for diagnosis; rerun this script to resume it or use --destroy to remove it."
 		fi
 	fi
-	if ((VM_PROVISION_COMPLETE && !CACHE_SYNC_ATTEMPTED)); then
+	if ((VM_PROVISION_COMPLETE && GUEST_SSH_READY && ! CACHE_SYNC_ATTEMPTED && ! VBOX_SESSION_BLOCKED)); then
 		sync_suite_cache_from_guest
 	fi
-	if ((VM_PROVISION_COMPLETE)); then
-		shutdown_vm || true
+	if ((VM_PROVISION_COMPLETE && GUEST_SSH_READY)); then
+		if [[ "$VM_BACKEND" == virtualbox ]] && ((VBOX_SESSION_BLOCKED)); then
+			warn 'Skipping VM shutdown because its VirtualBox session is not safe to manage.'
+		else
+			shutdown_vm || true
+		fi
 	fi
 	release_lock
 	exit "$exit_code"
@@ -1795,11 +2101,26 @@ remove_managed_vm() {
 		return 0
 	fi
 	state="$(vm_state)"
-	if [[ "$state" == running || "$state" == paused || "$state" == saved ]]; then
-		log "Stopping managed VM '$VM_NAME' before removal."
-		"$VBOX_BIN" controlvm "$VM_NAME" poweroff >/dev/null 2>&1 || true
-	fi
-	"$VBOX_BIN" unregistervm "$VM_NAME" --delete || die "Could not unregister/delete VM '$VM_NAME'."
+	case "$state" in
+		poweroff|aborted) ;;
+		running|paused|saved)
+			log "Stopping managed VM '$VM_NAME' before removal."
+			run_vbox controlvm "$VM_NAME" poweroff \
+				|| die "Could not stop managed VM '$VM_NAME'; it was not removed."
+			state="$(vm_state)"
+			[[ "$state" == poweroff || "$state" == aborted ]] \
+				|| die "Managed VM '$VM_NAME' did not reach a powered-off state; it was not removed."
+			;;
+		unknown|'')
+			VBOX_SESSION_BLOCKED=1
+			die "$(vbox_state_unavailable_diagnostic)"
+			;;
+		*)
+			VBOX_SESSION_BLOCKED=1
+			die "Managed VM '$VM_NAME' is in state '$state'; refusing to remove it while that session state is unresolved."
+			;;
+	esac
+	run_vbox unregistervm "$VM_NAME" --delete || die "Could not unregister/delete VM '$VM_NAME'."
 	release_lock
 	rm -f -- "$SSH_KEY" "$SSH_KEY.pub" "$GUEST_PASSWORD_FILE" \
 		"$VM_UUID_FILE" "$VM_READY_FILE" "$SSH_PORT_FILE"
@@ -1920,7 +2241,12 @@ main() {
 		fi
 		start_vm_if_needed
 	else
-		set_vm_disk_first_boot_order
+		if ! set_vm_disk_first_boot_order; then
+			if ((VBOX_SESSION_LOCKED)); then
+				die "$(vbox_session_lock_diagnostic)"
+			fi
+			die "Could not verify that VirtualBox VM '$VM_NAME' is safe to start; no SSH or cache synchronization will be attempted."
+		fi
 		start_vm_if_needed
 	fi
 	wait_for_ssh
