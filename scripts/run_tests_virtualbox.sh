@@ -38,8 +38,12 @@ else
 fi
 HOST_CACHE_HOME="${XDG_CACHE_HOME:-${HOME:-/tmp}/.cache}"
 [[ "$HOST_CACHE_HOME" == /* ]] || HOST_CACHE_HOME="$PWD/$HOST_CACHE_HOME"
-CACHE_DIR="$HOST_CACHE_HOME/my_42_cursus/debian-test-vm"
-HOST_RUN_CACHE_FILE="$CACHE_DIR/run_all_test.json"
+# Share the exact cache used by run_all_test.sh on the host. The VM-specific
+# directory remains for ISO files and as a read-only migration fallback.
+HOST_PROJECT_CACHE_DIR="$HOST_CACHE_HOME/my_42_cursus"
+CACHE_DIR="$HOST_PROJECT_CACHE_DIR/debian-test-vm"
+HOST_RUN_CACHE_FILE="$HOST_PROJECT_CACHE_DIR/run_all_test.json"
+LEGACY_HOST_RUN_CACHE_FILE="$CACHE_DIR/run_all_test.json"
 REMOTE_CACHE_HOME="/home/$VM_USER/.cache"
 REMOTE_RUN_CACHE_DIR="$REMOTE_CACHE_HOME/my_42_cursus"
 REMOTE_RUN_CACHE_FILE="$REMOTE_RUN_CACHE_DIR/run_all_test.json"
@@ -83,6 +87,7 @@ VM_PROVISION_COMPLETE=0
 KEEP_FAILED_VM=0
 LOCK_HELD=0
 HOST_CACHE_RESTORED=0
+HOST_CACHE_SOURCE_FILE=''
 CACHE_SYNC_ATTEMPTED=0
 
 log() {
@@ -141,7 +146,8 @@ Environment overrides:
   MY42_TEST_VM_TIMEOUT_SECONDS  Unattended-install/SSH wait (default: 5400)
   MY42_TEST_VM_RERUN_ALL    Set to 1 to force all suites, ignoring cached successes
   MY42_TEST_VM_STATE_DIR    VM state root; QEMU data is isolated in its qemu/ subdirectory
-  XDG_CACHE_HOME            Host cache root; VM results persist under my_42_cursus/debian-test-vm/
+  XDG_CACHE_HOME            Host cache root; suite JSON is shared at my_42_cursus/run_all_test.json
+                            (Debian ISO files remain under my_42_cursus/debian-test-vm/)
   MY42_TEST_QEMU_BIN        Override the QEMU system-emulator executable
   MY42_TEST_QEMU_IMG        Override the qemu-img executable
   MY42_TEST_VBOX_PRESEED_TEMPLATE  Override VirtualBox's Debian preseed template
@@ -1366,7 +1372,11 @@ try:
     data = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
 except (OSError, json.JSONDecodeError):
     raise SystemExit(1)
-if not isinstance(data, dict) or type(data.get("version")) is not int:
+if (
+    not isinstance(data, dict)
+    or type(data.get("version")) is not int
+    or data.get("version") != 1
+):
     raise SystemExit(1)
 if not isinstance(data.get("suites"), dict):
     raise SystemExit(1)
@@ -1374,25 +1384,48 @@ PY
 }
 
 sync_suite_cache_to_guest() {
-	local remote_tmp
-	if [[ ! -e "$HOST_RUN_CACHE_FILE" ]]; then
-		log 'No host-side project-result cache yet; any cache already on the guest will be kept.'
+	local remote_tmp source_file bootstrap_tmp
+	if [[ -e "$HOST_RUN_CACHE_FILE" || -L "$HOST_RUN_CACHE_FILE" ]]; then
+		source_file="$HOST_RUN_CACHE_FILE"
+	elif [[ -e "$LEGACY_HOST_RUN_CACHE_FILE" || -L "$LEGACY_HOST_RUN_CACHE_FILE" ]]; then
+		source_file="$LEGACY_HOST_RUN_CACHE_FILE"
+		log "The shared host cache is not present yet; migrating the previous VM cache from $source_file."
+	else
+		source_file=''
+		if ! mkdir -p -- "$HOST_PROJECT_CACHE_DIR" || ! chmod 700 "$HOST_PROJECT_CACHE_DIR"; then
+			warn 'Could not prepare the shared host project-cache directory.'
+			return 0
+		fi
+		bootstrap_tmp="$(mktemp "$HOST_PROJECT_CACHE_DIR/.run_all_test.bootstrap.XXXXXX")" || {
+			warn 'Could not create a temporary cache file to import existing guest progress.'
+			return 0
+		}
+		if ssh_guest "cat -- '$REMOTE_RUN_CACHE_FILE'" > "$bootstrap_tmp" 2>/dev/null \
+			&& run_cache_file_is_valid "$bootstrap_tmp" && chmod 600 "$bootstrap_tmp" \
+			&& mv -f -- "$bootstrap_tmp" "$HOST_RUN_CACHE_FILE"; then
+			source_file="$HOST_RUN_CACHE_FILE"
+			log "Bootstrapped the shared host cache from the guest's existing progress file: $HOST_RUN_CACHE_FILE."
+		else
+			rm -f -- "$bootstrap_tmp"
+			log "No host cache exists at $HOST_RUN_CACHE_FILE and no valid guest cache could be imported; this is a fresh cache run."
+			return 0
+		fi
+	fi
+	if [[ -L "$source_file" || ! -f "$source_file" || ! -r "$source_file" ]] \
+		|| ! run_cache_file_is_valid "$source_file"; then
+		warn "The host project-result cache is invalid or unreadable: $source_file; leaving the guest cache untouched."
 		return 0
 	fi
-	if [[ -L "$HOST_RUN_CACHE_FILE" || ! -f "$HOST_RUN_CACHE_FILE" || ! -r "$HOST_RUN_CACHE_FILE" ]] \
-		|| ! run_cache_file_is_valid "$HOST_RUN_CACHE_FILE"; then
-		warn 'The host project-result cache is not a valid cache file; leaving the guest cache untouched.'
-		return 0
-	fi
-	if ! mkdir -p -- "$CACHE_DIR" || ! chmod 700 "$CACHE_DIR"; then
-		warn 'Could not secure the host cache directory; the guest cache will be used as-is.'
+	if ! mkdir -p -- "$HOST_PROJECT_CACHE_DIR" || ! chmod 700 "$HOST_PROJECT_CACHE_DIR"; then
+		warn 'Could not secure the host project-cache directory; the guest cache will be used as-is.'
 		return 0
 	fi
 	remote_tmp="$REMOTE_RUN_CACHE_FILE.tmp.$$"
-	log 'Transferring the host-side project-result cache to the guest before copying the checkout.'
+	log "Transferring the host project-result cache from $source_file to the guest before copying the checkout."
 	if ssh_guest "umask 077 && mkdir -p -- '$REMOTE_RUN_CACHE_DIR' && chmod 700 -- '$REMOTE_RUN_CACHE_DIR' && cat > '$remote_tmp' && chmod 600 -- '$remote_tmp' && mv -f -- '$remote_tmp' '$REMOTE_RUN_CACHE_FILE'" \
-		< "$HOST_RUN_CACHE_FILE"; then
+		< "$source_file"; then
 		HOST_CACHE_RESTORED=1
+		HOST_CACHE_SOURCE_FILE="$source_file"
 		log 'Restored the host project-result cache in the Debian guest.'
 	else
 		warn 'Could not restore the host project-result cache; the guest will use any cache already there.'
@@ -1402,11 +1435,11 @@ sync_suite_cache_to_guest() {
 sync_suite_cache_from_guest() {
 	local tmp_file
 	CACHE_SYNC_ATTEMPTED=1
-	if ! mkdir -p -- "$CACHE_DIR" || ! chmod 700 "$CACHE_DIR"; then
-		warn 'Could not prepare the host cache directory; guest results were not mirrored.'
+	if ! mkdir -p -- "$HOST_PROJECT_CACHE_DIR" || ! chmod 700 "$HOST_PROJECT_CACHE_DIR"; then
+		warn 'Could not prepare the shared host project-cache directory; guest results were not mirrored.'
 		return 0
 	fi
-	tmp_file="$(mktemp "$CACHE_DIR/.run_all_test.json.XXXXXX")" || {
+	tmp_file="$(mktemp "$HOST_PROJECT_CACHE_DIR/.run_all_test.json.XXXXXX")" || {
 		warn 'Could not create a temporary host cache file; guest results were not mirrored.'
 		return 0
 	}
@@ -1599,9 +1632,9 @@ run_all_suites() {
 		rerun_flag=' --rerun-all'
 		log 'MY42_TEST_VM_RERUN_ALL=1: forcing every suite to run despite cached successes.'
 	elif ((HOST_CACHE_RESTORED)); then
-		log "Reusing unchanged successful suites from the host cache at $HOST_RUN_CACHE_FILE."
+		log "Reusing unchanged successful suites from the host cache at $HOST_CACHE_SOURCE_FILE."
 	else
-		log 'No host cache was restored; any compatible cache already on the guest will be used and mirrored back after the run.'
+		log "No host cache was restored from $HOST_RUN_CACHE_FILE; any compatible guest cache will be used and copied to the shared host cache after this run."
 	fi
 	local command="cd '$REMOTE_ROOT' && umask 077 && XDG_CACHE_HOME='$REMOTE_CACHE_HOME' PATH=\"\$HOME/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:\$PATH\"${env_prefix} bash ./run_all_test.sh --with-vm --with-quarkus --with-external --strict-skips${rerun_flag}"
 	log 'Running all repository suites, including Born2BeRoot VM tests, Quarkus modules, and configured external checkers.'
