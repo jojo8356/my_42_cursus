@@ -28,7 +28,7 @@ STRICT_SKIPS=0
 VERBOSE=0
 WITH_VM=0
 WITH_QUARKUS=0
-WITH_EXTERNAL=0
+WITH_EXTERNAL=1
 ONLY_SET=0
 ENABLE_ALL=0
 
@@ -79,7 +79,8 @@ Usage: ./run_all_test.sh [options]
 Lance séquentiellement les suites de tests connues du dépôt. Par défaut, aucun
 paquet n'est installé et aucun service n'est démarré. Les options --with-vm et
 --with-quarkus peuvent respectivement lancer une VM temporaire ou des Dev Services
-qui utilisent Docker/Podman. Les journaux sont conservés dans /tmp.
+qui utilisent Docker/Podman. Les testeurs externes sont sélectionnés par défaut,
+mais nécessitent les variables de chemin correspondantes. Les journaux sont conservés dans /tmp.
 
 Sélection (uniquement pour cette exécution; relancer sans filtre réactive tout):
   --only LISTE          N'exécuter que ces identifiants (séparés par des virgules)
@@ -94,8 +95,8 @@ Options:
   --with-vm             Ajouter les tests Born2BeRoot en VM émulée (longs)
   --with-quarkus        Ajouter les tests Maven Q00 à Q04 (Q02/Q04 demandent
                         un runtime de conteneurs opérationnel)
-  --with-external       Ajouter les testeurs externes si leurs chemins sont
-                        fournis par CODEXION_TESTER et PISCINE_PYTHON_TESTER
+  --with-external       Activer les testeurs externes (déjà activés par défaut)
+  --no-external         Désactiver temporairement les testeurs externes
   --dry-run             Afficher le plan sans lancer les tests ni toucher au cache
   --verbose             Afficher la sortie complète de chaque projet (force la relance)
   --rerun-all           Relancer même les suites déjà validées proprement en cache
@@ -113,9 +114,10 @@ Exemples:
 
 Les tests sont toujours séquentiels. Les scripts de projet peuvent créer leurs
 binaires et fichiers de test ignorés par Git; aucun `clean` général n'est lancé.
-Les tests Born2BeRoot en VM, Maven/Dev Services et testeurs hors dépôt restent
-optionnels afin d'éviter de toucher à des services ou d'effectuer des téléchargements
-surprise. Les suites non disponibles sont signalées comme SKIP, pas comme PASS.
+Les tests Born2BeRoot en VM et Maven/Dev Services restent optionnels. Les testeurs
+externes sont activés par défaut, mais ne s'exécutent que si CODEXION_TESTER et/ou
+PISCINE_PYTHON_TESTER pointent vers des fichiers valides; utiliser --no-external
+pour les désactiver. Les suites non disponibles sont signalées comme SKIP, pas comme PASS.
 Une suite réussie sans avertissement, erreur ni skip est mémorisée dans le
 cache JSON (~/.cache/my_42_cursus/run_all_test.json, ou
 $XDG_CACHE_HOME/my_42_cursus/run_all_test.json), hors du dépôt: il survit à
@@ -207,6 +209,7 @@ while (($#)); do
 		--with-vm) WITH_VM=1 ;;
 		--with-quarkus) WITH_QUARKUS=1 ;;
 		--with-external) WITH_EXTERNAL=1 ;;
+		--no-external) WITH_EXTERNAL=0 ;;
 		--dry-run) DRY_RUN=1 ;;
 		--verbose) VERBOSE=1 ;;
 		--rerun-all) RERUN_ALL=1 ;;
@@ -217,7 +220,8 @@ while (($#)); do
 			for id in "${KNOWN_IDS[@]}"; do
 				case "$id" in
 					born2beroot-vm) printf '  %-25s %s\n' "$id" '[optionnel: --with-vm]' ;;
-					codexion|piscine_python_reference) printf '  %-25s %s\n' "$id" '[optionnel: --with-external]' ;;
+					codexion) printf '  %-25s %s\n' "$id" '[actif par défaut: CODEXION_TESTER requis]' ;;
+					piscine_python_reference) printf '  %-25s %s\n' "$id" '[actif par défaut: PISCINE_PYTHON_TESTER requis]' ;;
 					quarkus-*) printf '  %-25s %s\n' "$id" '[optionnel: --with-quarkus]' ;;
 					*) printf '  %s\n' "$id" ;;
 				esac
@@ -954,11 +958,11 @@ main() {
 			local_python_reference
 		else
 			skip_suite piscine_python_reference 'Piscine Python (checker externe 00–08)' \
-				'PISCINE_PYTHON_TESTER ne pointe pas vers checker.py; définir la variable puis relancer avec --with-external.'
+			'PISCINE_PYTHON_TESTER absent; définir cette variable pour exécuter le checker externe.'
 		fi
 	else
 		skip_suite piscine_python_reference 'Piscine Python (checker externe 00–08)' \
-			'option désactivée; utiliser --with-external.'
+			'option désactivée avec --no-external.'
 	fi
 	if skip_if_dependency_missing a_maze_ing 'A-Maze-ing' "$ROOT_DIR/a_maze_ing" \
 		pytest 'pytest absent du Python système et de .venv.'; then :
@@ -1109,10 +1113,10 @@ main() {
 			codexion_external
 		else
 			skip_suite codexion 'Codexion (testeur externe)' \
-				'CODEXION_TESTER ne pointe pas vers le script externe; le définir puis relancer avec --with-external.'
+				'CODEXION_TESTER absent; définir cette variable pour exécuter le testeur externe.'
 		fi
 	else
-		skip_suite codexion 'Codexion (testeur externe)' 'option désactivée; utiliser --with-external.'
+		skip_suite codexion 'Codexion (testeur externe)' 'option désactivée avec --no-external.'
 	fi
 
 	if ((DRY_RUN)); then
