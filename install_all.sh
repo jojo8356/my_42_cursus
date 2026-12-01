@@ -484,7 +484,7 @@ install_django_pool_environment() {
 		-not -path '*/.git/*' -not -path '*/.venv/*' -not -path '*/venv/*' -print0 | sort -z)
 	[[ ${#files[@]} -gt 0 ]] || return 0
 	if [[ $DRY_RUN -eq 1 ]]; then
-		log "Would create/update $django_root/.venv with all compatible Django pool requirements, requests and psycopg2-binary."
+		log "Would create/update $django_root/.venv with all compatible Django pool requirements, requests, beautifulsoup4 and psycopg2-binary."
 		return 0
 	fi
 	local venv_dir="$django_root/.venv"
@@ -495,7 +495,9 @@ install_django_pool_environment() {
 	for file in "${files[@]}"; do
 		"$venv_dir/bin/python" -m pip install --disable-pip-version-check -r "$file"
 	done
-	"$venv_dir/bin/python" -m pip install --disable-pip-version-check requests psycopg2-binary
+	# d04/ex03 declares BeautifulSoup in a singular `requirement.txt`, which
+	# the recursive `requirements*.txt` scan above intentionally does not pick up.
+	"$venv_dir/bin/python" -m pip install --disable-pip-version-check requests beautifulsoup4 psycopg2-binary
 }
 
 install_python_dependencies() {
