@@ -19,7 +19,8 @@ fi
 ROOT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 CALLER_DIR="$PWD"
 CACHE_VERSION=1
-CACHE_FILE="${XDG_CACHE_HOME:-${HOME:-$ROOT_DIR}/.cache}/my_42_cursus/run_all_test.json"
+# Keep this outside the checkout so `git pull` cannot replace the cache.
+CACHE_FILE="${XDG_CACHE_HOME:-${HOME:-/tmp}/.cache}/my_42_cursus/run_all_test.json"
 DRY_RUN=0
 RERUN_ALL=0
 FAIL_FAST=0
@@ -117,8 +118,10 @@ optionnels afin d'éviter de toucher à des services ou d'effectuer des téléch
 surprise. Les suites non disponibles sont signalées comme SKIP, pas comme PASS.
 Une suite réussie sans avertissement, erreur ni skip est mémorisée dans le
 cache JSON (~/.cache/my_42_cursus/run_all_test.json, ou
-$XDG_CACHE_HOME/my_42_cursus/run_all_test.json) si ses fichiers et sa commande
-restent inchangés. Utiliser --rerun-all pour forcer une nouvelle exécution.
+$XDG_CACHE_HOME/my_42_cursus/run_all_test.json), hors du dépôt: il survit à
+`git pull`. Les mises à jour du runner n'invalident pas les autres suites; une
+suite n'est relancée que si ses propres fichiers ou sa commande changent.
+Utiliser --rerun-all pour forcer une nouvelle exécution.
 USAGE
 }
 
@@ -300,6 +303,8 @@ root = Path(sys.argv[1]).resolve()
 suite_id = sys.argv[2]
 cwd = Path(sys.argv[3]).resolve()
 command = sys.argv[4:]
+fingerprint_mode = os.environ.get('RUN_ALL_TEST_FINGERPRINT_MODE', 'current')
+legacy_ref = os.environ.get('RUN_ALL_TEST_LEGACY_REF', '')
 if not cwd.is_dir():
     raise SystemExit(2)
 
@@ -330,6 +335,27 @@ def add_file(path, label):
             digest.update(block)
     digest.update(b'\0')
 
+def add_legacy_runner(ref):
+    listing = subprocess.run(
+        ['git', '-C', str(root), 'ls-tree', ref, '--', 'run_all_test.sh'],
+        check=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+    ).stdout.strip()
+    if not listing:
+        raise SystemExit(2)
+    mode_field = listing.split(None, 1)[0]
+    mode = oct(int(mode_field, 8) & 0o777)
+    previous = subprocess.run(
+        ['git', '-C', str(root), 'show', f'{ref}:run_all_test.sh'],
+        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+    )
+    if previous.returncode != 0:
+        raise SystemExit(2)
+    runner = root / 'run_all_test.sh'
+    add_text('runner:' + str(runner))
+    add_text('mode:' + mode)
+    digest.update(previous.stdout)
+    digest.update(b'\0')
+
 def fingerprint_value(value):
     # The VM project copy and disk image live under a random /tmp run directory.
     # Normalize that path so an unchanged VM suite can reuse its cache entry.
@@ -337,14 +363,20 @@ def fingerprint_value(value):
         return re.sub(r'/tmp/run_all_test\.[^/]+', '/tmp/run_all_test.<RUN>', value)
     return value
 
-add_text('run_all_test_cache_v1')
+if fingerprint_mode == 'legacy':
+    add_text('run_all_test_cache_v1')
+elif fingerprint_mode == 'current':
+    add_text('run_all_test_cache_v2')
+else:
+    raise SystemExit(2)
 add_text(suite_id)
 add_text(str(root))
 add_text(fingerprint_value(str(cwd)))
 add_text('\0'.join(fingerprint_value(arg) for arg in command))
-runner = root / 'run_all_test.sh'
-if runner.is_file():
-    add_file(runner, 'runner:' + str(runner))
+if fingerprint_mode == 'legacy':
+    if not legacy_ref:
+        raise SystemExit(2)
+    add_legacy_runner(legacy_ref)
 
 scope = cwd
 for index, arg in enumerate(command[:-1]):
@@ -530,7 +562,9 @@ action = sys.argv[3]
 suite_id = sys.argv[4]
 fingerprint = sys.argv[5]
 duration = int(sys.argv[6])
-command = sys.argv[7:]
+extra_args = sys.argv[7:]
+legacy_fingerprint = extra_args[0] if action == 'check' and extra_args else ''
+command = extra_args
 
 def empty_cache():
     return {'version': version, 'suites': {}}
@@ -553,11 +587,25 @@ def save_cache(data):
     os.replace(temporary, cache_path)
 
 cache = load_cache()
+if action == 'fingerprint':
+    entry = cache['suites'].get(suite_id, {})
+    if isinstance(entry, dict) and entry.get('clean') is True:
+        value = entry.get('fingerprint')
+        if isinstance(value, str) and value:
+            print(value)
+            raise SystemExit(0)
+    raise SystemExit(1)
 if action == 'check':
     entry = cache['suites'].get(suite_id, {})
-    if isinstance(entry, dict) and entry.get('fingerprint') == fingerprint and entry.get('clean') is True:
-        print(entry.get('duration_seconds', 0))
-        raise SystemExit(0)
+    if isinstance(entry, dict) and entry.get('clean') is True:
+        if entry.get('fingerprint') == fingerprint:
+            print(entry.get('duration_seconds', 0))
+            raise SystemExit(0)
+        if legacy_fingerprint and entry.get('fingerprint') == legacy_fingerprint:
+            entry['fingerprint'] = fingerprint
+            save_cache(cache)
+            print(entry.get('duration_seconds', 0))
+            raise SystemExit(0)
     raise SystemExit(1)
 if action == 'remove':
     if suite_id in cache['suites']:
@@ -605,6 +653,9 @@ run_suite() {
 	shift 3
 	local command_name="$1"
 	local fingerprint='' cached_elapsed='' post_fingerprint=''
+	local legacy_ref='' legacy_fingerprint='' cached_fingerprint=''
+	local cache_hit=0
+	local -a legacy_refs=()
 	begin_suite "$id" "$label" || return 0
 
 	if [[ ! -d "$cwd" ]]; then
@@ -631,6 +682,24 @@ run_suite() {
 	fi
 	if [[ -n "$fingerprint" ]] && ((RERUN_ALL == 0 && VERBOSE == 0)); then
 		if cached_elapsed="$(cache_db check "$id" "$fingerprint" 0 2>/dev/null)"; then
+			cache_hit=1
+		elif cached_fingerprint="$(cache_db fingerprint "$id" "" 0 2>/dev/null)"; then
+			# v1 included the global runner in every suite key. Search its Git
+			# history only for an existing stale entry, then migrate the match.
+			mapfile -t legacy_refs < <(git -C "$ROOT_DIR" log --all --format=%H -- run_all_test.sh 2>/dev/null)
+			for legacy_ref in "${legacy_refs[@]}"; do
+				[[ -n "$legacy_ref" ]] || continue
+				if ! legacy_fingerprint="$(RUN_ALL_TEST_FINGERPRINT_MODE=legacy RUN_ALL_TEST_LEGACY_REF="$legacy_ref" suite_fingerprint "$id" "$cwd" "$@" 2>/dev/null)"; then
+					continue
+				fi
+				[[ "$legacy_fingerprint" == "$cached_fingerprint" ]] || continue
+				if cached_elapsed="$(cache_db check "$id" "$fingerprint" 0 "$legacy_fingerprint" 2>/dev/null)"; then
+					cache_hit=1
+					break
+				fi
+			done
+		fi
+		if ((cache_hit)); then
 			CACHE_COUNT=$((CACHE_COUNT + 1))
 			if [[ "$id" == "piscine42" ]]; then
 				info "CACHE HIT $id — dernière confirmation propre: 100% (suite inchangée; tests non relancés, dernier run: ${cached_elapsed}s)."
