@@ -400,9 +400,9 @@ def add_legacy_runner(ref):
     digest.update(b'\0')
 
 def fingerprint_value(value):
-    # The VM project copy and disk image live under a random /tmp run directory.
-    # Normalize that path so an unchanged VM suite can reuse its cache entry.
-    if suite_id == 'born2beroot-vm':
+    # Some suites use state or a temporary project copy under the random /tmp
+    # run directory. Normalize it so unchanged suites can reuse their cache.
+    if suite_id in {'born2beroot-vm', 'so_long'}:
         return re.sub(r'/tmp/run_all_test\.[^/]+', '/tmp/run_all_test.<RUN>', value)
     return value
 
