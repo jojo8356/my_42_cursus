@@ -58,6 +58,12 @@ download. Model weights are not downloaded by this script.
 
 Rootless VM example (answer n at the prompt):
   MY42_TEST_VM_BACKEND=qemu ./install_all.sh
+
+Successful project-test results are cached on the host under
+$XDG_CACHE_HOME/my_42_cursus/debian-test-vm/run_all_test.json (or
+~/.cache/my_42_cursus/debian-test-vm/run_all_test.json). The cache is restored
+as soon as the guest accepts SSH, so unchanged passing suites can be skipped on
+later runs. Set MY42_TEST_VM_RERUN_ALL=1 to force a complete rerun.
 USAGE
 }
 

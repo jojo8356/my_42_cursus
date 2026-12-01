@@ -17,15 +17,20 @@ public final class Program {
             }
 
             int iterations = 0;
+            int divisor = 2;
             boolean prime = true;
-            for (int divisor = 2;
-                 (long) divisor * divisor <= number;
-                 divisor++) {
+            while (true) {
+                // Count each comparison of the loop bound, including the final
+                // false comparison for a prime number (as required by the subject).
                 iterations++;
+                if ((long) divisor * divisor > number) {
+                    break;
+                }
                 if (number % divisor == 0) {
                     prime = false;
                     break;
                 }
+                divisor++;
             }
             System.out.println(prime + " " + iterations);
         }

@@ -46,7 +46,7 @@ public final class Program {
             }
         }
 
-        long divisor = place / 10;
+        long divisor = 1;
         for (int week = 1; week <= weeks; week++) {
             int minimum = (int) ((encodedMinimums / divisor) % 10);
             System.out.print("Week " + week + " ");
@@ -54,7 +54,7 @@ public final class Program {
                 System.out.print('=');
             }
             System.out.println('>');
-            divisor /= 10;
+            divisor *= 10;
         }
     }
 

@@ -17,12 +17,14 @@ required for execution.
 
 ### Current validation status
 
-The current development environment has no `java`, `javac`, `mvn`, or Docker binary.
-Running `python3 tests/run_tests.py` therefore reports **0 tests run, 1 suite skipped**;
-no Java compilation or Quarkus Maven test has been executed. A separate static audit
-parsed **327 Java files**, **32 Maven POMs**, and **36 PostgreSQL migration files** with
-no syntax/XML/SQL parse errors. This does not replace compilation, dependency
-resolution, Quarkus startup, or database-backed integration tests.
+The default development PATH has no `java`, `javac`, `mvn`, or Docker binary; a direct
+`python3 tests/run_tests.py` therefore skips the suite. As a supplemental check, the
+Module00–04 contract suite was compiled with Eclipse JDT/ECJ 3.39 targeting Java 17 and
+run on a Java 21 runtime: **18/18 tests passed**. Maven dependency resolution and the
+Quarkus build/integration tests have not been run here. A separate static audit parsed
+**327 Java files**, **32 Maven POMs**, and **36 PostgreSQL migration files** with no
+syntax/XML/SQL parse errors. These checks do not replace a full JDK/Maven build, Quarkus
+startup, or database-backed integration tests.
 
 ```sh
 python3 tests/run_tests.py

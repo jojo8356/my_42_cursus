@@ -114,11 +114,12 @@ public class PoolService {
         return pool.name.toUpperCase(Locale.ROOT);
     }
 
-    private static Throwable mapUniqueViolation(PgException error) {
-        return "23505".equals(error.getCode())
-                ? new BusinessException(409, "pool.duplicate",
-                        "A pool with this name and city exists")
-                : error;
+    private static Throwable mapUniqueViolation(Throwable error) {
+        if (error instanceof PgException pgError && "23505".equals(pgError.getCode())) {
+            return new BusinessException(409, "pool.duplicate",
+                    "A pool with this name and city exists");
+        }
+        return error;
     }
 
     private static Uni<Pool> validated(Pool incoming) {

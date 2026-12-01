@@ -496,15 +496,29 @@ zero_failure_summary = re.compile(
     r'^\s*(?:failed|failures?)\s*[:=]\s*0(?:\s*/\s*\d+)?\s*$',
     re.IGNORECASE,
 )
-skip_marker = re.compile(r'\b(?:skip(?:ped)?|ignor(?:ed|e|ee|é|ée))\b', re.IGNORECASE)
+explicit_skip = re.compile(
+    r'^\s*(?:\[\s*SKIP(?:PED)?\s*\]|SKIP(?:PED)?\b)'
+    r'|^\s*\[(?:INFO|WARN)\]\s+(?:tests?|test execution)\s+'
+    r'(?:are\s+)?skip(?:ped|ping)\b',
+    re.IGNORECASE,
+)
 zero_skip = re.compile(
-    r'\b0\s+(?:skip(?:ped)?|skips)\b'
-    r'|\b(?:skip(?:ped)?|skips)\s*[:=]?\s*0\b',
+    r'\b0\s+(?:(?:tests?|checks?)\s+)?(?:skip(?:s|ped)?|ignored)\b'
+    r'|\b(?:skip(?:s|ped)?|ignored)\s*[:=]\s*0\b'
+    r'|\b(?:skip(?:s|ped)?|ignored)\s+0\s+(?:tests?|checks?)\b'
+    r'|\b(?:tests?|checks?)\s+(?:skipped|ignored)\s*[:=]\s*0\b',
+    re.IGNORECASE,
+)
+positive_skip = re.compile(
+    r'\b([1-9]\d*)\s+(?:(?:tests?|checks?)\s+)?(?:skip(?:s|ped)?|ignored)\b'
+    r'|\b(?:skip(?:s|ped)?|ignored)\s*[:=]\s*([1-9]\d*)\b'
+    r'|\b(?:tests?|checks?)\s+(?:skipped|ignored)\s*[:=]\s*([1-9]\d*)\b'
+    r'|\b(?:skipped|ignored)\s+([1-9]\d*)\s+(?:tests?|checks?)\b',
     re.IGNORECASE,
 )
 positive_count = re.compile(
     r'\b(?:warnings?|errors?|failed|failures?)\s*[:=]?\s*([1-9]\d*)\b'
-    r'|\b([1-9]\d*)\s+(?:warnings?|errors?|failures?|skips?|failed)\b'
+    r'|\b([1-9]\d*)\s+(?:warnings?|errors?|failures?|skips?|skipped|ignored|failed)\b'
     r'|\b([1-9]\d*)\s+tests?\s+failed\b',
     re.IGNORECASE,
 )
@@ -512,12 +526,9 @@ passing_assertion = re.compile(r'^\s*\[PASS\](?:\s|$)', re.IGNORECASE)
 rejected = []
 for line_number, line in enumerate(text.splitlines(), start=1):
     is_passing_assertion = passing_assertion.match(line) is not None
-    skips = list(skip_marker.finditer(line))
-    zero_skips = list(zero_skip.finditer(line))
-    has_nonzero_skip = any(
-        not any(count.start() <= marker.start() and marker.end() <= count.end()
-                for count in zero_skips)
-        for marker in skips
+    has_zero_skip = zero_skip.search(line) is not None
+    has_nonzero_skip = positive_skip.search(line) is not None or (
+        explicit_skip.search(line) is not None and not has_zero_skip
     )
     reasons = []
     # Passing assertions may quote expected stderr from negative tests (for example, "Error:").

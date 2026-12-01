@@ -34,7 +34,7 @@ public class UniLab {
     @Path("/failure/map")
     public Uni<String> failInMap() {
         return Uni.createFrom().item("start")
-                .onItem().transform(value -> {
+                .onItem().<String>transform(value -> {
                     throw new BusinessException(400, "lab.failure", "failure inside map");
                 });
     }
@@ -44,7 +44,7 @@ public class UniLab {
     @Path("/failure/flat-map")
     public Uni<String> failInFlatMap() {
         return Uni.createFrom().item("start")
-                .onItem().transformToUni(value -> Uni.createFrom().failure(
+                .onItem().transformToUni(value -> Uni.createFrom().<String>failure(
                         new BusinessException(400, "lab.failure", "failure inside flatMap")));
     }
 
@@ -52,7 +52,7 @@ public class UniLab {
     @Path("/recover")
     public Uni<String> recoverWithDefault() {
         return Uni.createFrom().item("start")
-                .onItem().transform(value -> {
+                .onItem().<String>transform(value -> {
                     throw new IllegalStateException("lab failure");
                 })
                 .onFailure().recoverWithItem("default value");

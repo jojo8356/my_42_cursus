@@ -6,16 +6,15 @@
 # incompatible avec les versions recentes de setuptools.
 
 echo "pip version:"
-pip --version
+python3 -m pip --version
 
 # Si la librairie a deja ete installee, l'installation doit l'ecraser.
 rm -rf local_lib
 
-pip install --no-build-isolation --target local_lib "path==17.1.1" > install.log 2>&1
-
-if [ -d local_lib ]; then
-    python3 my_program.py
-else
+if ! python3 -m pip install --disable-pip-version-check --target local_lib \
+    "path==17.1.1" > install.log 2>&1; then
     echo "path.py installation failed, see install.log"
+    cat install.log
     exit 1
 fi
+python3 my_program.py

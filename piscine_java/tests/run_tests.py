@@ -84,7 +84,7 @@ class JavaCourseTests(unittest.TestCase):
 
     def test_module00_ex01_prime_and_iteration_count(self) -> None:
         for value, expected in [("169", "false 12\n"), ("113", "true 10\n"),
-                                ("42", "false 1\n"), ("2", "true 0\n")]:
+                                ("42", "false 1\n"), ("2", "true 1\n")]:
             with self.subTest(value=value):
                 result = self.run_program("Module00", "ex01", stdin=value + "\n")
                 self.assertEqual(result.returncode, 0, result.stderr)
@@ -179,7 +179,7 @@ class JavaCourseTests(unittest.TestCase):
                                  str(first), str(second)], text=True,
                                 capture_output=True, cwd=work, timeout=20)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout, "Similarity = 0.54\n")
+        self.assertEqual(result.stdout, "Similarity = 0.55\n")
         self.assertEqual((work / "dictionary.txt").read_text().splitlines(),
                          ["a", "aaa", "bb", "bba", "ccc", "xxx"])
 

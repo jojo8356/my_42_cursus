@@ -36,7 +36,14 @@ else
 	RESULTS_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/my_42_cursus/virtualbox-tests"
 	LOG_TAG='vbox-tests'
 fi
-CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/my_42_cursus/debian-test-vm"
+HOST_CACHE_HOME="${XDG_CACHE_HOME:-${HOME:-/tmp}/.cache}"
+[[ "$HOST_CACHE_HOME" == /* ]] || HOST_CACHE_HOME="$PWD/$HOST_CACHE_HOME"
+CACHE_DIR="$HOST_CACHE_HOME/my_42_cursus/debian-test-vm"
+HOST_RUN_CACHE_FILE="$CACHE_DIR/run_all_test.json"
+REMOTE_CACHE_HOME="/home/$VM_USER/.cache"
+REMOTE_RUN_CACHE_DIR="$REMOTE_CACHE_HOME/my_42_cursus"
+REMOTE_RUN_CACHE_FILE="$REMOTE_RUN_CACHE_DIR/run_all_test.json"
+RERUN_ALL="${MY42_TEST_VM_RERUN_ALL:-0}"
 SSH_KEY="$STATE_DIR/ssh/id_ed25519"
 GUEST_PASSWORD_FILE="$STATE_DIR/guest-password"
 VM_UUID_FILE="$STATE_DIR/vm.uuid"
@@ -75,6 +82,8 @@ VM_CREATED_THIS_RUN=0
 VM_PROVISION_COMPLETE=0
 KEEP_FAILED_VM=0
 LOCK_HELD=0
+HOST_CACHE_RESTORED=0
+CACHE_SYNC_ATTEMPTED=0
 
 log() {
 	local message="[$LOG_TAG] $*"
@@ -116,6 +125,9 @@ Options:
 
 The VM is retained (powered off) after each run so installed dependencies can
 be reused. Remove it with --destroy. Debian ISO and run logs are kept separately.
+Successful suite results are mirrored to the host cache and restored as soon as
+SSH is available on the next run. Set MY42_TEST_VM_RERUN_ALL=1 to ignore that
+cache and force every suite to run again.
 
 Environment overrides:
   MY42_TEST_VM_BACKEND      virtualbox (default) or qemu (QEMU/KVM backend)
@@ -127,7 +139,9 @@ Environment overrides:
   MY42_TEST_VM_CPUS         Guest vCPUs (default: 2)
   MY42_TEST_VM_DISK_MB      Dynamic guest disk size in MiB (default: 81920)
   MY42_TEST_VM_TIMEOUT_SECONDS  Unattended-install/SSH wait (default: 5400)
+  MY42_TEST_VM_RERUN_ALL    Set to 1 to force all suites, ignoring cached successes
   MY42_TEST_VM_STATE_DIR    VM state root; QEMU data is isolated in its qemu/ subdirectory
+  XDG_CACHE_HOME            Host cache root; VM results persist under my_42_cursus/debian-test-vm/
   MY42_TEST_QEMU_BIN        Override the QEMU system-emulator executable
   MY42_TEST_QEMU_IMG        Override the qemu-img executable
   MY42_TEST_VBOX_PRESEED_TEMPLATE  Override VirtualBox's Debian preseed template
@@ -154,6 +168,10 @@ if ((DRY_RUN && DESTROY)); then
 	printf '[%s] ERROR: --dry-run and --destroy cannot be combined.\n' "$LOG_TAG" >&2
 	exit 2
 fi
+case "$RERUN_ALL" in
+	0|1) ;;
+	*) printf '[%s] ERROR: MY42_TEST_VM_RERUN_ALL must be 0 or 1.\n' "$LOG_TAG" >&2; exit 2 ;;
+esac
 
 if [[ ! "$VM_NAME" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
 	printf '[%s] ERROR: invalid VM name: %s\n' "$LOG_TAG" "$VM_NAME" >&2
@@ -1338,6 +1356,83 @@ wait_for_ssh() {
 	die "Timed out waiting for Debian/SSH after ${INSTALL_TIMEOUT}s. The managed VM is retained for diagnosis; see $RUN_LOG."
 }
 
+run_cache_file_is_valid() {
+	python3 - "$1" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+try:
+    data = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+except (OSError, json.JSONDecodeError):
+    raise SystemExit(1)
+if not isinstance(data, dict) or type(data.get("version")) is not int:
+    raise SystemExit(1)
+if not isinstance(data.get("suites"), dict):
+    raise SystemExit(1)
+PY
+}
+
+sync_suite_cache_to_guest() {
+	local remote_tmp
+	if [[ ! -e "$HOST_RUN_CACHE_FILE" ]]; then
+		log 'No host-side project-result cache yet; any cache already on the guest will be kept.'
+		return 0
+	fi
+	if [[ -L "$HOST_RUN_CACHE_FILE" || ! -f "$HOST_RUN_CACHE_FILE" || ! -r "$HOST_RUN_CACHE_FILE" ]] \
+		|| ! run_cache_file_is_valid "$HOST_RUN_CACHE_FILE"; then
+		warn 'The host project-result cache is not a valid cache file; leaving the guest cache untouched.'
+		return 0
+	fi
+	if ! mkdir -p -- "$CACHE_DIR" || ! chmod 700 "$CACHE_DIR"; then
+		warn 'Could not secure the host cache directory; the guest cache will be used as-is.'
+		return 0
+	fi
+	remote_tmp="$REMOTE_RUN_CACHE_FILE.tmp.$$"
+	log 'Transferring the host-side project-result cache to the guest before copying the checkout.'
+	if ssh_guest "umask 077 && mkdir -p -- '$REMOTE_RUN_CACHE_DIR' && chmod 700 -- '$REMOTE_RUN_CACHE_DIR' && cat > '$remote_tmp' && chmod 600 -- '$remote_tmp' && mv -f -- '$remote_tmp' '$REMOTE_RUN_CACHE_FILE'" \
+		< "$HOST_RUN_CACHE_FILE"; then
+		HOST_CACHE_RESTORED=1
+		log 'Restored the host project-result cache in the Debian guest.'
+	else
+		warn 'Could not restore the host project-result cache; the guest will use any cache already there.'
+	fi
+}
+
+sync_suite_cache_from_guest() {
+	local tmp_file
+	CACHE_SYNC_ATTEMPTED=1
+	if ! mkdir -p -- "$CACHE_DIR" || ! chmod 700 "$CACHE_DIR"; then
+		warn 'Could not prepare the host cache directory; guest results were not mirrored.'
+		return 0
+	fi
+	tmp_file="$(mktemp "$CACHE_DIR/.run_all_test.json.XXXXXX")" || {
+		warn 'Could not create a temporary host cache file; guest results were not mirrored.'
+		return 0
+	}
+	if ! ssh_guest "cat -- '$REMOTE_RUN_CACHE_FILE'" > "$tmp_file"; then
+		rm -f -- "$tmp_file"
+		warn 'The guest project-result cache could not be downloaded; the previous host cache was kept.'
+		return 0
+	fi
+	if ! run_cache_file_is_valid "$tmp_file"; then
+		rm -f -- "$tmp_file"
+		warn 'The guest project-result cache was invalid; the previous host cache was kept.'
+		return 0
+	fi
+	if ! chmod 600 "$tmp_file"; then
+		rm -f -- "$tmp_file"
+		warn 'Could not secure the downloaded cache file; the previous host cache was kept.'
+		return 0
+	fi
+	if mv -f -- "$tmp_file" "$HOST_RUN_CACHE_FILE"; then
+		log "Saved the updated project-result cache on the host: $HOST_RUN_CACHE_FILE"
+	else
+		rm -f -- "$tmp_file"
+		warn 'Could not atomically save the guest project-result cache on the host.'
+	fi
+}
+
 preserve_guest_venvs() {
 	if ! ssh_guest "bash -s -- '$REMOTE_ROOT' '$REMOTE_VENV_STORE'" <<'REMOTE_SCRIPT'
 set -euo pipefail
@@ -1493,13 +1588,22 @@ run_ssh_logged() {
 
 run_all_suites() {
 	local env_prefix=''
+	local rerun_flag=''
 	if ((CODEXION_TESTER_STAGED)); then
 		env_prefix+=" CODEXION_TESTER='$REMOTE_EXTERNAL_DIR/codexion/codexion_tester'"
 	fi
 	if ((PISCINE_PYTHON_TESTER_STAGED)); then
 		env_prefix+=" PISCINE_PYTHON_TESTER='$REMOTE_EXTERNAL_DIR/piscine_python'"
 	fi
-	local command="cd '$REMOTE_ROOT' && PATH=\"\$HOME/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:\$PATH\"${env_prefix} bash ./run_all_test.sh --with-vm --with-quarkus --with-external --strict-skips --rerun-all"
+	if ((RERUN_ALL)); then
+		rerun_flag=' --rerun-all'
+		log 'MY42_TEST_VM_RERUN_ALL=1: forcing every suite to run despite cached successes.'
+	elif ((HOST_CACHE_RESTORED)); then
+		log "Reusing unchanged successful suites from the host cache at $HOST_RUN_CACHE_FILE."
+	else
+		log 'No host cache was restored; any compatible cache already on the guest will be used and mirrored back after the run.'
+	fi
+	local command="cd '$REMOTE_ROOT' && umask 077 && XDG_CACHE_HOME='$REMOTE_CACHE_HOME' PATH=\"\$HOME/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:\$PATH\"${env_prefix} bash ./run_all_test.sh --with-vm --with-quarkus --with-external --strict-skips${rerun_flag}"
 	log 'Running all repository suites, including Born2BeRoot VM tests, Quarkus modules, and configured external checkers.'
 	log 'Strict skip handling is enabled: any omitted suite or missing prerequisite makes the aggregate run fail.'
 	run_ssh_logged "$command"
@@ -1627,6 +1731,9 @@ cleanup() {
 			warn "Keeping the incomplete managed VM '$VM_NAME' for diagnosis; rerun this script to resume it or use --destroy to remove it."
 		fi
 	fi
+	if ((VM_PROVISION_COMPLETE && !CACHE_SYNC_ATTEMPTED)); then
+		sync_suite_cache_from_guest
+	fi
 	if ((VM_PROVISION_COMPLETE)); then
 		shutdown_vm || true
 	fi
@@ -1672,7 +1779,8 @@ remove_managed_vm() {
 }
 
 print_dry_run() {
-	local backend_plan
+	local backend_plan rerun_flag=''
+	if ((RERUN_ALL)); then rerun_flag=' --rerun-all'; fi
 	if [[ "$VM_BACKEND" == qemu ]]; then
 		backend_plan='QEMU/KVM: Debian unattended guest (qemu-system-x86_64 + qemu-img; /dev/kvm access required)'
 	else
@@ -1688,7 +1796,9 @@ print_dry_run() {
   Guest account:     $VM_USER (dedicated ed25519 SSH key, key-only SSH)
   Guest resources:   ${VM_RAM_MB} MiB RAM, $VM_CPUS vCPU, ${VM_DISK_MB} MiB dynamic disk
   Guest setup:       install_all.sh --yes --runtime docker --skip-vm
-  Test command:      run_all_test.sh --with-vm --with-quarkus --with-external --strict-skips --rerun-all
+  Test command:      run_all_test.sh --with-vm --with-quarkus --with-external --strict-skips$rerun_flag
+  Host test cache:   $HOST_RUN_CACHE_FILE
+  Guest test cache:  $REMOTE_RUN_CACHE_FILE (restored immediately after SSH starts)
   External checks:   CODEXION_TESTER and PISCINE_PYTHON_TESTER (optional host paths copied into guest)
   Debian ISO cache:  $CACHE_DIR
   Results/logs:      $RESULTS_DIR
@@ -1781,6 +1891,7 @@ main() {
 		start_vm_if_needed
 	fi
 	wait_for_ssh
+	sync_suite_cache_to_guest
 
 	copy_repository
 	install_guest_dependencies
@@ -1791,6 +1902,7 @@ main() {
 	else
 		test_rc=$?
 	fi
+	sync_suite_cache_from_guest
 	fetch_suite_logs
 	if ((test_rc == 0)); then
 		log 'Aggregate test runner completed with exit code 0.'
