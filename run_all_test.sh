@@ -665,6 +665,15 @@ run_suite() {
 			"$@"
 		) 2>&1 | tee "$log_file" | grep --line-buffered '^B2BR_PROGRESS:'
 		rc=${PIPESTATUS[0]}
+	elif [[ "$id" == "push_swap" ]]; then
+		# Relay push_swap layer percentages while preserving the complete log.
+		(
+			cd -- "$cwd" || exit 125
+			reset_test_environment
+			[[ ! -x .venv/bin/python ]] || PATH="$PWD/.venv/bin:$PATH"
+			"$@"
+		) 2>&1 | tee "$log_file" | grep --line-buffered '^PUSHSWAP_PROGRESS:'
+		rc=${PIPESTATUS[0]}
 	elif [[ "$id" == "pipex" ]]; then
 		# Relay Pipex's layer/tester percentages while preserving full logs.
 		(
