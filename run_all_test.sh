@@ -53,6 +53,8 @@ SKIP_COUNT=0
 CACHE_COUNT=0
 PLAN_COUNT=0
 RUN_COUNT=0
+PROGRESS_DONE=0
+PROGRESS_TOTAL=0
 FAILED_IDS=()
 SKIPPED_IDS=()
 RUN_DIR=''
@@ -113,8 +115,10 @@ Exemples:
   ./run_all_test.sh --skip ft_services --enable ft_services
   ./run_all_test.sh --with-vm --with-quarkus --dry-run
 
-Les tests sont toujours séquentiels. Les scripts de projet peuvent créer leurs
-binaires et fichiers de test ignorés par Git; aucun `clean` général n'est lancé.
+Les tests sont toujours séquentiels. Pendant une exécution réelle, une progression
+globale en pourcentage indique les suites terminées; Django Pool affiche aussi
+l'avancement de chacun de ses checkers d00 à d08. Les scripts de projet peuvent
+créer leurs binaires et fichiers de test ignorés par Git; aucun `clean` général n'est lancé.
 Les tests Born2BeRoot en VM et Maven/Dev Services restent optionnels. Le checker
 Piscine Python 00–08 est embarqué et actif par défaut; PISCINE_PYTHON_TESTER peut
 le remplacer. Le testeur externe Codexion s'exécute si CODEXION_TESTER est défini.
@@ -265,6 +269,36 @@ is_selected() {
 	((ONLY_SET == 0)) || contains_id "$id" "${ONLY_IDS[@]}"
 }
 
+initialize_run_progress() {
+	local id
+	PROGRESS_DONE=0
+	PROGRESS_TOTAL=0
+	for id in "${KNOWN_IDS[@]}"; do
+		if is_selected "$id"; then PROGRESS_TOTAL=$((PROGRESS_TOTAL + 1)); fi
+	done
+	if ((PROGRESS_TOTAL > 0)); then
+		info "Progression globale: 0% (0/${PROGRESS_TOTAL} suites terminées)."
+	fi
+}
+
+progress_start_suite() {
+	local id="$1" percent current
+	((PROGRESS_TOTAL > 0)) || return 0
+	percent=$((PROGRESS_DONE * 100 / PROGRESS_TOTAL))
+	current=$((PROGRESS_DONE + 1))
+	info "Progression globale: ${percent}% (${PROGRESS_DONE}/${PROGRESS_TOTAL} terminées; ${current}/${PROGRESS_TOTAL} en cours) — $id."
+}
+
+progress_finish_suite() {
+	local id="$1" result="$2" percent
+	((PROGRESS_TOTAL > 0)) || return 0
+	if ((PROGRESS_DONE < PROGRESS_TOTAL)); then
+		PROGRESS_DONE=$((PROGRESS_DONE + 1))
+	fi
+	percent=$((PROGRESS_DONE * 100 / PROGRESS_TOTAL))
+	info "Progression globale: ${percent}% (${PROGRESS_DONE}/${PROGRESS_TOTAL}) — $id: $result."
+}
+
 begin_suite() {
 	local id="$1" label="$2"
 	is_selected "$id" || return 1
@@ -272,10 +306,12 @@ begin_suite() {
 		SKIP_COUNT=$((SKIP_COUNT + 1))
 		SKIPPED_IDS+=("$id: --skip")
 		warn "$id — désactivé pour cette exécution (--skip)."
+		progress_finish_suite "$id" 'SKIP (--skip)'
 		return 1
 	fi
 	if ((FAIL_FAST && FAIL_COUNT > 0)); then return 1; fi
 	printf '\n%b=== %s [%s] ===%b\n' "$C_INFO" "$label" "$id" "$C_RESET"
+	progress_start_suite "$id"
 	return 0
 }
 
@@ -285,6 +321,7 @@ skip_suite() {
 	SKIP_COUNT=$((SKIP_COUNT + 1))
 	SKIPPED_IDS+=("$id: $reason")
 	warn "$label — $reason"
+	progress_finish_suite "$id" 'SKIP'
 }
 
 print_command() {
@@ -679,6 +716,7 @@ run_suite() {
 		SKIP_COUNT=$((SKIP_COUNT + 1))
 		SKIPPED_IDS+=("$id: dossier absent")
 		warn "$label — dossier absent: $cwd"
+		progress_finish_suite "$id" 'SKIP (dossier absent)'
 		return 0
 	fi
 	if ((DRY_RUN)); then
@@ -690,6 +728,7 @@ run_suite() {
 		SKIP_COUNT=$((SKIP_COUNT + 1))
 		SKIPPED_IDS+=("$id: commande absente ($command_name)")
 		warn "$label — commande absente: $command_name"
+		progress_finish_suite "$id" 'SKIP (commande absente)'
 		return 0
 	fi
 
@@ -723,6 +762,7 @@ run_suite() {
 			else
 				info "CACHE HIT $id — réussite propre inchangée (dernier run: ${cached_elapsed}s)."
 			fi
+			progress_finish_suite "$id" 'CACHE HIT'
 			return 0
 		fi
 	fi
@@ -796,6 +836,15 @@ run_suite() {
 			"$@"
 		) 2>&1 | tee "$log_file" | grep --line-buffered '^PISCINE42_PROGRESS:'
 		rc=${PIPESTATUS[0]}
+	elif [[ "$id" == "django_pool" ]]; then
+		# Show d00–d08 checker progress while retaining every checker line in the suite log.
+		(
+			cd -- "$cwd" || exit 125
+			reset_test_environment
+			[[ ! -x .venv/bin/python ]] || PATH="$PWD/.venv/bin:$PATH"
+			"$@"
+		) 2>&1 | tee "$log_file" | grep --line-buffered '^DJANGO_POOL_PROGRESS:'
+		rc=${PIPESTATUS[0]}
 	else
 		(
 			cd -- "$cwd" || exit 125
@@ -832,6 +881,11 @@ run_suite() {
 			tail -n 35 "$log_file" | sed 's/^/  /'
 			printf '%s\n' '  --- fin ---'
 		fi
+	fi
+	if ((rc == 0)); then
+		progress_finish_suite "$id" 'PASS'
+	else
+		progress_finish_suite "$id" "FAIL (code $rc)"
 	fi
 }
 
@@ -890,6 +944,7 @@ main() {
 		# seules ces données à nous seront supprimées, jamais le dépôt.
 		trap '[[ -z "${RUN_DIR:-}" || ! -d "$RUN_DIR/work" ]] || rm -rf -- "$RUN_DIR/work"' EXIT
 	fi
+	if ((!DRY_RUN)); then initialize_run_progress; fi
 
 	# Projets C/C++ et systèmes.
 	run_suite born2beroot 'Born2BeRoot (contrôles statiques)' "$ROOT_DIR/born2beroot" \
@@ -1132,6 +1187,13 @@ main() {
 	if ((${#SKIPPED_IDS[@]})); then
 		printf '\nSuites ignorées:\n'
 		printf '  - %s\n' "${SKIPPED_IDS[@]}"
+	fi
+	if ((PROGRESS_TOTAL > 0)); then
+		if ((PROGRESS_DONE == PROGRESS_TOTAL)); then
+			info "Progression finale: 100% (${PROGRESS_DONE}/${PROGRESS_TOTAL} suites traitées)."
+		else
+			info "Progression finale: $((PROGRESS_DONE * 100 / PROGRESS_TOTAL))% (${PROGRESS_DONE}/${PROGRESS_TOTAL}); exécution interrompue avant les suites restantes."
+		fi
 	fi
 	printf '\nJournaux complets: %s/logs\n' "$RUN_DIR"
 	if ((FAIL_COUNT > 0)); then return 1; fi

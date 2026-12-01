@@ -136,9 +136,11 @@ Options:
 
 The VM is retained (powered off) after each run so installed dependencies can
 be reused. Remove it with --destroy. Debian ISO and run logs are kept separately.
-Successful suite results are mirrored to the host cache and restored as soon as
-SSH is available on the next run. Set MY42_TEST_VM_RERUN_ALL=1 to ignore that
-cache and force every suite to run again.
+All per-suite logs are downloaded to the host under the run's results directory
+as suite-logs.tar.gz; the temporary guest run directory is removed after a
+successful copy. Successful suite results are mirrored to the host cache and
+restored as soon as SSH is available on the next run. Set MY42_TEST_VM_RERUN_ALL=1
+to ignore that cache and force every suite to run again.
 
 Environment overrides:
   MY42_TEST_VM_BACKEND      virtualbox (default) or qemu (QEMU/KVM backend)
@@ -1881,7 +1883,7 @@ fetch_suite_logs() {
 	}
 	remote_base="${remote_logs%/logs}"
 	mkdir -p -- "$RUN_DIR/suite-logs"
-	log 'Downloading per-suite logs from the guest before shutting the VM down.'
+	log 'Downloading all per-suite project logs from the guest before shutting the VM down.'
 	set +e
 	ssh_guest "tar -C '$remote_base' -cf - logs" \
 		| tar -C "$RUN_DIR/suite-logs" -xf -
@@ -1893,7 +1895,7 @@ fetch_suite_logs() {
 	fi
 	if tar -C "$RUN_DIR/suite-logs" -czf "$RUN_DIR/suite-logs.tar.gz" logs; then
 		rm -rf -- "$RUN_DIR/suite-logs/logs"
-		log "Per-suite logs saved to $RUN_DIR/suite-logs.tar.gz"
+		log "All per-suite logs archived on the host: $RUN_DIR/suite-logs.tar.gz"
 		if ssh_guest "rm -rf -- '$remote_base'"; then
 			log 'Removed the copied per-suite logs from the guest to reclaim VM disk space.'
 		else
@@ -2183,6 +2185,7 @@ print_dry_run() {
   External checks:   Bundled Piscine Python reference checker; optional CODEXION_TESTER and PISCINE_PYTHON_TESTER override
   Debian ISO cache:  $CACHE_DIR
   Results/logs:      $RESULTS_DIR
+  Suite logs:        downloaded to <run>/suite-logs.tar.gz; temporary guest logs removed after copy
 PLAN
 }
 

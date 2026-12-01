@@ -573,7 +573,7 @@ install_django_pool_environment() {
 	[[ ${#files[@]} -gt 0 ]] || return 0
 	# d04/ex03 declares BeautifulSoup in a singular `requirement.txt`, which
 	# the recursive `requirements*.txt` scan above intentionally does not pick up.
-	install_python_venv_for_project "$django_root" 'requests beautifulsoup4 psycopg2-binary' "${files[@]}"
+	install_python_venv_for_project "$django_root" 'requests beautifulsoup4 html5lib psycopg2-binary' "${files[@]}"
 }
 
 install_python_dependencies() {
