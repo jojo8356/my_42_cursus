@@ -554,6 +554,7 @@ zero_skip = re.compile(
 )
 positive_skip = re.compile(
     r'\b([1-9]\d*)\s+(?:(?:tests?|checks?)\s+)?(?:skip(?:s|ped)?|ignored)\b'
+    r'(?!\s*[:=]?\s*0(?:\s*/\s*\d+)?\b)'
     r'|\b(?:skip(?:s|ped)?|ignored)\s*[:=]\s*([1-9]\d*)\b'
     r'|\b(?:tests?|checks?)\s+(?:skipped|ignored)\s*[:=]\s*([1-9]\d*)\b'
     r'|\b(?:skipped|ignored)\s+([1-9]\d*)\s+(?:tests?|checks?)\b',
@@ -561,7 +562,10 @@ positive_skip = re.compile(
 )
 positive_count = re.compile(
     r'\b(?:warnings?|errors?|failed|failures?)\s*[:=]?\s*([1-9]\d*)\b'
+    # In summaries such as "Passed: 3408 Failed: 0", do not read the passed
+    # count as a failure count merely because the next label is "Failed".
     r'|\b([1-9]\d*)\s+(?:warnings?|errors?|failures?|skips?|skipped|ignored|failed)\b'
+    r'(?!\s*[:=]?\s*0(?:\s*/\s*\d+)?\b)'
     r'|\b([1-9]\d*)\s+tests?\s+failed\b',
     re.IGNORECASE,
 )
