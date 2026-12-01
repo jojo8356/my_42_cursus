@@ -15,6 +15,8 @@ ROOT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 DRY_RUN=0
 ASSUME_YES=0
 SKIP_PYTHON=0
+REFRESH_PYTHON="${INSTALL_ALL_REFRESH_PYTHON:-0}"
+PYTHON_ENV_STATE_VERSION=1
 SKIP_VM=0
 SKIP_CONTAINERS=0
 SKIP_KUBERNETES=0
@@ -43,6 +45,7 @@ Options:
   --runtime auto|docker|podman
                         Select exactly one container runtime (default: auto)
   --skip-python         Do not create/update project Python virtual environments
+  --refresh-python      Force pip refresh; bypass the fast venv validation cache
   --skip-vm             Do not install QEMU when no VM provider is present
   --skip-containers     Do not install Docker or Podman
   --skip-kubernetes     Do not install minikube and kubectl
@@ -52,9 +55,12 @@ Options:
 The full install includes C/C++ build and X11/MLX development packages,
 MiniLibX (cloned to the existing git-ignored ./mlx path and installed under
 /usr/local), Python 3 tooling, JDK 17+ / Maven, QEMU (only if needed), one
-container runtime, minikube and kubectl, plus isolated project Python venvs. The
-Call Me Maybe environment includes PyTorch/Transformers and can be a large
-download. Model weights are not downloaded by this script.
+container runtime, minikube and kubectl, plus isolated project Python venvs. Python
+venvs use a fast local validation cache (manifest hashes + installed-package
+snapshot + pip check); pip installs are skipped when the environment is unchanged.
+Use --refresh-python to force a pip refresh. The Call Me Maybe environment includes
+PyTorch/Transformers and can be a large download. Model weights are not downloaded
+by this script.
 
 Rootless VM example (answer n at the prompt):
   MY42_TEST_VM_BACKEND=qemu ./install_all.sh
@@ -79,6 +85,7 @@ while (($#)); do
 			shift
 			;;
 		--skip-python) SKIP_PYTHON=1 ;;
+		--refresh-python) REFRESH_PYTHON=1 ;;
 		--skip-vm) SKIP_VM=1 ;;
 		--skip-containers) SKIP_CONTAINERS=1 ;;
 		--skip-kubernetes) SKIP_KUBERNETES=1 ;;
@@ -88,6 +95,12 @@ while (($#)); do
 	esac
 	shift
 done
+
+case "$REFRESH_PYTHON" in
+	0|1) ;;
+	*) die 'INSTALL_ALL_REFRESH_PYTHON must be 0 or 1.' ;;
+esac
+if ((REFRESH_PYTHON)); then export INSTALL_ALL_REFRESH_PYTHON=1; fi
 
 case "$RUNTIME_REQUEST" in
 	auto|docker|podman) ;;
@@ -445,36 +458,111 @@ install_pipx_app() {
 	log "Python CLI installed/repaired with pipx: $app"
 }
 
-install_python_venv_for_manifest() {
-	local requirement_file="$1"
-	local project_dir venv_dir
-	project_dir="$(dirname -- "$requirement_file")"
-	venv_dir="$project_dir/.venv"
-	if [[ $DRY_RUN -eq 1 ]]; then
-		log "Would create/update $venv_dir from ${requirement_file#"$ROOT_DIR"/}"
-		return 0
-	fi
-	if [[ ! -x "$venv_dir/bin/python" ]]; then
-		python3 -m venv "$venv_dir"
-	fi
-	"$venv_dir/bin/python" -m pip install --disable-pip-version-check --upgrade pip setuptools wheel
-	"$venv_dir/bin/python" -m pip install --disable-pip-version-check pytest coverage flake8 mypy
-	"$venv_dir/bin/python" -m pip install --disable-pip-version-check -r "$requirement_file"
+python_venv_fingerprint() {
+	local python_bin="$1" extra_specs="$2"
+	shift 2
+	local fingerprint_input file file_digest python_details interpreter_details
+	python_details="$("$python_bin" -VV 2>&1)" || return 1
+	interpreter_details="$("$python_bin" -c 'import sys; print(sys.implementation.name); print(sys.prefix); print(sys.base_prefix)' 2>/dev/null)" || return 1
+	fingerprint_input="install_all_python_state:$PYTHON_ENV_STATE_VERSION"$'\n'
+	fingerprint_input+='packages:pytest coverage flake8 mypy'
+	[[ -z "$extra_specs" ]] || fingerprint_input+=" $extra_specs"
+	fingerprint_input+=$'\n'
+	fingerprint_input+="$python_details"$'\n'"$interpreter_details"$'\n'
+	for file in "$@"; do
+		[[ -f "$file" ]] || return 1
+		file_digest="$(sha256sum -- "$file")" || return 1
+		fingerprint_input+="manifest:${file#"$ROOT_DIR"/}:${file_digest%% *}"$'\n'
+	done
+	file_digest="$(printf '%s' "$fingerprint_input" | sha256sum)" || return 1
+	printf '%s\n' "${file_digest%% *}"
 }
 
-install_python_project_extras() {
-	local project_dir="$1"
-	shift
-	local venv_dir="$project_dir/.venv"
-	if [[ $DRY_RUN -eq 1 ]]; then
-		log "Would create/update $venv_dir with Python extras: $*"
+python_venv_state_is_current() {
+	local venv_dir="$1" expected_fingerprint="$2"
+	local python_bin="$venv_dir/bin/python" state_file="$venv_dir/.install_all_python_state"
+	local saved_fingerprint saved_inventory current_inventory current_hash
+	[[ -x "$python_bin" && -r "$state_file" ]] || return 1
+	read -r saved_fingerprint saved_inventory < "$state_file" || return 1
+	[[ "$saved_fingerprint" == "$expected_fingerprint" && -n "$saved_inventory" ]] || return 1
+	current_inventory="$("$python_bin" -m pip freeze --all 2>/dev/null)" || return 1
+	current_hash="$(printf '%s\n' "$current_inventory" | sha256sum)" || return 1
+	[[ "${current_hash%% *}" == "$saved_inventory" ]] || return 1
+	"$python_bin" -m pip check >/dev/null 2>&1 || return 1
+	return 0
+}
+
+python_venv_record_state() {
+	local venv_dir="$1" fingerprint="$2"
+	local python_bin="$venv_dir/bin/python" state_file="$venv_dir/.install_all_python_state"
+	local current_inventory current_hash temporary_file
+	if ! "$python_bin" -m pip check >/dev/null 2>&1; then
+		rm -f -- "$state_file"
+		warn "pip check found an inconsistent environment in $venv_dir; its fast-install marker was not saved."
 		return 0
 	fi
-	if [[ ! -x "$venv_dir/bin/python" ]]; then
-		python3 -m venv "$venv_dir"
+	if ! current_inventory="$("$python_bin" -m pip freeze --all 2>/dev/null)"; then
+		rm -f -- "$state_file"
+		warn "Could not snapshot installed packages in $venv_dir; pip will be checked again next time."
+		return 0
 	fi
-	"$venv_dir/bin/python" -m pip install --disable-pip-version-check --upgrade pip setuptools wheel
-	"$venv_dir/bin/python" -m pip install --disable-pip-version-check pytest coverage flake8 mypy "$@"
+	current_hash="$(printf '%s\n' "$current_inventory" | sha256sum)" || return 1
+	current_hash="${current_hash%% *}"
+	temporary_file="$state_file.tmp.$$"
+	printf '%s %s\n' "$fingerprint" "$current_hash" > "$temporary_file"
+	chmod 600 "$temporary_file"
+	mv -- "$temporary_file" "$state_file"
+}
+
+install_python_venv_for_project() {
+	local project_dir="$1" extra_specs="$2"
+	shift 2
+	local venv_dir="$project_dir/.venv"
+	local python_bin fingerprint='' package_specs='pytest coverage flake8 mypy'
+	local file manifest_summary=''
+	local -a requirements=("$@") install_args=(pytest coverage flake8 mypy) extra_packages=()
+	if [[ -n "$extra_specs" ]]; then
+		read -r -a extra_packages <<< "$extra_specs"
+		install_args+=("${extra_packages[@]}")
+		package_specs+=" $extra_specs"
+	fi
+	for file in "${requirements[@]}"; do
+		[[ -f "$file" ]] || die "Python requirements file is missing: $file"
+		install_args+=(-r "$file")
+		manifest_summary+=" ${file#"$ROOT_DIR"/}"
+	done
+
+	if [[ $DRY_RUN -eq 1 ]]; then
+		if ((REFRESH_PYTHON)); then
+			log "Would force pip to refresh $venv_dir (requirements:$manifest_summary; packages: $package_specs)."
+		else
+			log "Would validate $venv_dir (requirements:$manifest_summary; packages: $package_specs) and skip pip install/update when manifests and installed packages are unchanged."
+		fi
+		return 0
+	fi
+	[[ -x "$venv_dir/bin/python" ]] || python3 -m venv "$venv_dir"
+	python_bin="$venv_dir/bin/python"
+	if ! fingerprint="$(python_venv_fingerprint "$python_bin" "$extra_specs" "${requirements[@]}")"; then
+		warn "Could not fingerprint Python requirements for $project_dir; this environment will not use the fast-install cache."
+	fi
+	if ((REFRESH_PYTHON == 0)) && [[ -n "$fingerprint" ]] && \
+		python_venv_state_is_current "$venv_dir" "$fingerprint"; then
+		log "Python dependencies are unchanged and verified in $venv_dir; skipping pip install."
+		return 0
+	fi
+	if ((REFRESH_PYTHON)); then
+		log "Refreshing Python dependencies in $venv_dir (--refresh-python)."
+	else
+		log "Installing/updating Python dependencies in $venv_dir (requirements or installed packages changed)."
+	fi
+	rm -f -- "$venv_dir/.install_all_python_state"
+	"$python_bin" -m pip install --disable-pip-version-check --upgrade pip setuptools wheel
+	"$python_bin" -m pip install --disable-pip-version-check "${install_args[@]}"
+	if [[ -n "$fingerprint" ]]; then
+		python_venv_record_state "$venv_dir" "$fingerprint"
+	else
+		rm -f -- "$venv_dir/.install_all_python_state"
+	fi
 }
 
 install_django_pool_environment() {
@@ -483,21 +571,9 @@ install_django_pool_environment() {
 	mapfile -d '' -t files < <(find "$django_root" -type f -name 'requirements*.txt' \
 		-not -path '*/.git/*' -not -path '*/.venv/*' -not -path '*/venv/*' -print0 | sort -z)
 	[[ ${#files[@]} -gt 0 ]] || return 0
-	if [[ $DRY_RUN -eq 1 ]]; then
-		log "Would create/update $django_root/.venv with all compatible Django pool requirements, requests, beautifulsoup4 and psycopg2-binary."
-		return 0
-	fi
-	local venv_dir="$django_root/.venv"
-	[[ -x "$venv_dir/bin/python" ]] || python3 -m venv "$venv_dir"
-	"$venv_dir/bin/python" -m pip install --disable-pip-version-check --upgrade pip setuptools wheel
-	"$venv_dir/bin/python" -m pip install --disable-pip-version-check pytest coverage flake8 mypy
-	local file
-	for file in "${files[@]}"; do
-		"$venv_dir/bin/python" -m pip install --disable-pip-version-check -r "$file"
-	done
 	# d04/ex03 declares BeautifulSoup in a singular `requirement.txt`, which
 	# the recursive `requirements*.txt` scan above intentionally does not pick up.
-	"$venv_dir/bin/python" -m pip install --disable-pip-version-check requests beautifulsoup4 psycopg2-binary
+	install_python_venv_for_project "$django_root" 'requests beautifulsoup4 psycopg2-binary' "${files[@]}"
 }
 
 install_python_dependencies() {
@@ -506,15 +582,33 @@ install_python_dependencies() {
 		-not -path '*/.git/*' -not -path '*/.venv/*' -not -path '*/venv/*' \
 		-not -path '*/node_modules/*' -not -path '*/.cache/*' -print0 | sort -z)
 	log "Found ${#requirements[@]} Python requirements file(s)."
-	local file
-	for file in "${requirements[@]}"; do
-		install_python_venv_for_manifest "$file"
+	local file project_dir extra_specs has_requirements
+	local -a project_dirs=() project_files=()
+	mapfile -d '' -t project_dirs < <(
+		for file in "${requirements[@]}"; do printf '%s\0' "$(dirname -- "$file")"; done | sort -zu
+	)
+	for project_dir in "${project_dirs[@]}"; do
+		project_files=()
+		for file in "${requirements[@]}"; do
+			[[ "$(dirname -- "$file")" == "$project_dir" ]] && project_files+=("$file")
+		done
+		case "$project_dir" in
+			"$ROOT_DIR/inception"|"$ROOT_DIR/ft_services") extra_specs=PyYAML ;;
+			*) extra_specs='' ;;
+		esac
+		install_python_venv_for_project "$project_dir" "$extra_specs" "${project_files[@]}"
 	done
 
-	# Static YAML suites in these two projects use PyYAML but have no
-	# requirements.txt of their own.
-	install_python_project_extras "$ROOT_DIR/inception" PyYAML
-	install_python_project_extras "$ROOT_DIR/ft_services" PyYAML
+	# Static YAML suites have no requirements file, so prepare their venvs too.
+	for project_dir in "$ROOT_DIR/inception" "$ROOT_DIR/ft_services"; do
+		has_requirements=0
+		for file in "${project_dirs[@]}"; do
+			if [[ "$file" == "$project_dir" ]]; then has_requirements=1; break; fi
+		done
+		if ((has_requirements == 0)); then
+			install_python_venv_for_project "$project_dir" PyYAML
+		fi
+	done
 	install_django_pool_environment
 
 	# Call Me Maybe uses a local path dependency (llm_sdk) and uv's source

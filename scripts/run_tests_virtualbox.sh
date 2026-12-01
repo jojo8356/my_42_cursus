@@ -151,6 +151,7 @@ Environment overrides:
   MY42_TEST_VM_DISK_MB      Dynamic guest disk size in MiB (default: 81920)
   MY42_TEST_VM_TIMEOUT_SECONDS  Unattended-install/SSH wait (default: 5400)
   MY42_TEST_VM_RERUN_ALL    Set to 1 to force all suites, ignoring cached successes
+  INSTALL_ALL_REFRESH_PYTHON Set to 1 to force Python dependency refresh in the guest
   MY42_TEST_VM_STATE_DIR    VM state root; QEMU data is isolated in its qemu/ subdirectory
   XDG_CACHE_HOME            Host cache root; suite JSON is shared at my_42_cursus/run_all_test.json
                             (Debian ISO files remain under my_42_cursus/debian-test-vm/)
@@ -184,6 +185,10 @@ fi
 case "$RERUN_ALL" in
 	0|1) ;;
 	*) printf '[%s] ERROR: MY42_TEST_VM_RERUN_ALL must be 0 or 1.\n' "$LOG_TAG" >&2; exit 2 ;;
+esac
+case "${INSTALL_ALL_REFRESH_PYTHON:-0}" in
+	0|1) ;;
+	*) printf '[%s] ERROR: INSTALL_ALL_REFRESH_PYTHON must be 0 or 1.\n' "$LOG_TAG" >&2; exit 2 ;;
 esac
 
 if [[ ! "$VM_NAME" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
@@ -1799,8 +1804,17 @@ REMOTE_DIAGNOSTICS
 }
 
 install_guest_dependencies() {
-	log 'Installing the complete test toolchain inside Debian. This can take a while on the first run.'
-	local command="cd '$REMOTE_ROOT' && PATH=\"\$HOME/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:\$PATH\" bash ./install_all.sh --yes --runtime docker --skip-vm"
+	local refresh_python_flag=''
+	case "${INSTALL_ALL_REFRESH_PYTHON:-0}" in
+		0) ;;
+		1)
+			refresh_python_flag=' --refresh-python'
+			log 'Forcing Python dependency refresh in the Debian guest.'
+			;;
+		*) die 'INSTALL_ALL_REFRESH_PYTHON must be 0 or 1.' ;;
+	esac
+	log 'Installing or fast-validating the complete test toolchain inside Debian.'
+	local command="cd '$REMOTE_ROOT' && PATH=\"\$HOME/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:\$PATH\" bash ./install_all.sh --yes --runtime docker --skip-vm${refresh_python_flag}"
 	run_ssh_logged "$command" || die "Guest dependency installation failed; see $RUN_LOG."
 
 	# Docker is needed by the repository's Quarkus tests. Make it reachable from
@@ -2145,8 +2159,9 @@ remove_managed_vm() {
 }
 
 print_dry_run() {
-	local backend_plan rerun_flag=''
+	local backend_plan rerun_flag='' refresh_python_flag=''
 	if ((RERUN_ALL)); then rerun_flag=' --rerun-all'; fi
+	if [[ "${INSTALL_ALL_REFRESH_PYTHON:-0}" == 1 ]]; then refresh_python_flag=' --refresh-python'; fi
 	if [[ "$VM_BACKEND" == qemu ]]; then
 		backend_plan='QEMU/KVM: Debian unattended guest (qemu-system-x86_64 + qemu-img; /dev/kvm access required)'
 	else
@@ -2161,7 +2176,7 @@ print_dry_run() {
   VM storage:        $STATE_DIR
   Guest account:     $VM_USER (dedicated ed25519 SSH key, key-only SSH)
   Guest resources:   ${VM_RAM_MB} MiB RAM, $VM_CPUS vCPU, ${VM_DISK_MB} MiB dynamic disk
-  Guest setup:       install_all.sh --yes --runtime docker --skip-vm
+  Guest setup:       install_all.sh --yes --runtime docker --skip-vm$refresh_python_flag
   Test command:      run_all_test.sh --with-vm --with-quarkus --with-external --strict-skips$rerun_flag
   Host test cache:   $HOST_RUN_CACHE_FILE
   Guest test cache:  $REMOTE_RUN_CACHE_FILE (restored immediately after SSH starts)
