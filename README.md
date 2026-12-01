@@ -198,7 +198,8 @@ my_42_cursus/
     └── tests/                          # Non-intrusive C & POSIX sh test drivers
 ├── piscine_python/                     # Python Piscine — modules 00–10 (fundamentals → OOP → functional)
 │   ├── module00/ .. module10/          # Per-module exXX/ deliverables (11 modules)
-│   ├── tests/                          # Reference checker (00–08) + home pytest suite (09–10, structure)
+│   ├── reference_checker/              # Vendored MIT reference checker (00–08)
+│   ├── tests/                          # Home pytest suite (09–10 + structure)
 │   └── README.md                       # 44/44 + 65/65 validation table
 ├── django_pool/                        # Piscine Django — modules d00–d08 (web, OOP, ORM, sessions, AJAX/WS)
 │   ├── d00_initiation/ .. d08_final/    # Per-module Django projects & apps

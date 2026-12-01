@@ -158,11 +158,12 @@ Environment overrides:
   MY42_TEST_QEMU_IMG        Override the qemu-img executable
   MY42_TEST_VBOX_PRESEED_TEMPLATE  Override VirtualBox's Debian preseed template
   CODEXION_TESTER           Optional host path to the Codexion external checker
-  PISCINE_PYTHON_TESTER     Optional host path to checker.py or its directory
+  PISCINE_PYTHON_TESTER     Optional checker.py or directory override (bundled copy is the default)
 
-External checker files are copied into the private guest VM. If either checker
-is missing, --strict-skips makes the aggregate test run fail instead of silently
-counting the omitted suite as success.
+The Piscine Python reference checker is bundled in the checkout. Configured
+external checker files are copied into the private guest VM. With --strict-skips,
+a missing Codexion checker makes the aggregate run fail instead of being counted
+as a success.
 USAGE
 }
 
@@ -625,16 +626,27 @@ prepare_external_testers() {
 		[[ "$candidate" == /* ]] || candidate="$CALLER_DIR/$candidate"
 		[[ ! -d "$candidate" ]] || candidate="$candidate/checker.py"
 		if resolved="$(resolve_host_file "$candidate")"; then
+			local checker_source_dir
+			checker_source_dir="$(dirname -- "$resolved")"
 			mkdir -m 700 -- "$EXTERNAL_STAGING_DIR/piscine_python"
 			cp -- "$resolved" "$EXTERNAL_STAGING_DIR/piscine_python/checker.py"
 			chmod 600 "$EXTERNAL_STAGING_DIR/piscine_python/checker.py"
+			if [[ -f "$checker_source_dir/LICENSE" ]]; then
+				cp -- "$checker_source_dir/LICENSE" "$EXTERNAL_STAGING_DIR/piscine_python/LICENSE"
+			fi
+			if [[ -f "$checker_source_dir/tracing.py" ]]; then
+				cp -- "$checker_source_dir/tracing.py" "$EXTERNAL_STAGING_DIR/piscine_python/tracing.py"
+			fi
+			if [[ -d "$checker_source_dir/modules" ]]; then
+				cp -R -- "$checker_source_dir/modules" "$EXTERNAL_STAGING_DIR/piscine_python/modules"
+			fi
 			PISCINE_PYTHON_TESTER_STAGED=1
-			log 'Staged the configured Piscine Python external checker for the Debian guest.'
+			log 'Staged the configured Piscine Python checker and its local support files for the Debian guest.'
 		else
-			warn 'PISCINE_PYTHON_TESTER is not a readable checker.py file or directory; Piscine Python external tests will be reported as skipped.'
+			warn 'PISCINE_PYTHON_TESTER is not a readable checker.py file or directory; Piscine Python reference checks will be reported as skipped.'
 		fi
 	else
-		warn 'PISCINE_PYTHON_TESTER is unset; Piscine Python external tests will be reported as skipped.'
+		log 'Using the Piscine Python reference checker bundled in the repository; no host checker path is needed.'
 	fi
 }
 
@@ -1836,7 +1848,7 @@ run_all_suites() {
 		log "No host cache was restored from $HOST_RUN_CACHE_FILE; any compatible guest cache will be used and copied to the shared host cache after this run."
 	fi
 	local command="cd '$REMOTE_ROOT' && umask 077 && XDG_CACHE_HOME='$REMOTE_CACHE_HOME' PATH=\"\$HOME/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:\$PATH\"${env_prefix} bash ./run_all_test.sh --with-vm --with-quarkus --with-external --strict-skips${rerun_flag}"
-	log 'Running all repository suites, including Born2BeRoot VM tests, Quarkus modules, and configured external checkers.'
+	log 'Running all repository suites, including Born2BeRoot VM tests, Quarkus modules, the bundled Piscine Python checker, and any configured Codexion checker.'
 	log 'Strict skip handling is enabled: any omitted suite or missing prerequisite makes the aggregate run fail.'
 	run_ssh_logged "$command"
 }
@@ -2153,7 +2165,7 @@ print_dry_run() {
   Test command:      run_all_test.sh --with-vm --with-quarkus --with-external --strict-skips$rerun_flag
   Host test cache:   $HOST_RUN_CACHE_FILE
   Guest test cache:  $REMOTE_RUN_CACHE_FILE (restored immediately after SSH starts)
-  External checks:   CODEXION_TESTER and PISCINE_PYTHON_TESTER (optional host paths copied into guest)
+  External checks:   Bundled Piscine Python reference checker; optional CODEXION_TESTER and PISCINE_PYTHON_TESTER override
   Debian ISO cache:  $CACHE_DIR
   Results/logs:      $RESULTS_DIR
 PLAN

@@ -14,3 +14,4 @@ matrix_env/
 
 # Artifacts générés
 module08/ex1/matrix_analysis.png
+.reference-checker-traces/

@@ -1,15 +1,15 @@
 # Piscine Python (42) — Modules 00 à 10
 
 Implémentation complète de la **Piscine Python** de 42, avec **bonus**, validée
-par une suite de tests exhaustive : **checker de référence** (tests d'étudiants
-de référence, modules 00–08) + **tests maison** pytest (dignés des plus grandes
-entreprises, modules 09–10 et régression de structure).
+par le **checker de référence embarqué** (modules 00–08) et les **tests maison**
+pytest (modules 09–10 et régression de structure). Le checker n'a pas besoin
+d'être téléchargé séparément.
 
 ## Résultats
 
 | Méthode de validation | Couverture | Résultat |
 |---|---|---|
-| Checker de référence `Vince-42/42---python-modules-tester` | Modules 00–08 (44 exercices) | **44/44 PASS** |
+| Checker de référence embarqué (`Vince-42/42---python-modules-tester`, MIT) | Modules 00–08 (44 exercices) | **44/44 PASS** |
 | Tests maison pytest | Modules 09–10 + structure 00–10 | **65/65 PASS** |
 
 ## Modules
@@ -33,6 +33,7 @@ entreprises, modules 09–10 et régression de structure).
 ```
 piscine_python/
 ├── module00/ … module10/      # chaque module dans exN/ft_*.py (ou scripts principaux)
+├── reference_checker/         # checker MIT embarqué pour les modules 00–08
 ├── tests/
 │   ├── conftest.py            # helpers de chargement / exécution
 │   ├── test_module09.py       # tests Pydantic (validators, modèles imbriqués)
@@ -52,11 +53,27 @@ python run_tests.py
 
 ## Validation de référence (modules 00–08)
 
+Le checker de référence est inclus dans `reference_checker/` (source MIT :
+[`Vince-42/42---python-modules-tester`](https://github.com/Vince-42/42---python-modules-tester),
+commit `cd1166f`). Aucun clone ni chemin externe n'est requis.
+
+Depuis la racine du dépôt, lance les 44 vérifications :
+
 ```bash
-git clone https://github.com/Vince-42/42---python-modules-tester /tmp/pymod_tester
-cd /tmp/pymod_tester
-python checker.py --student-dir <chemin>/piscine_python/moduleXX --module N
+./run_all_test.sh --only piscine_python_reference --rerun-all
 ```
+
+Pour lancer un module seul :
+
+```bash
+python3 piscine_python/reference_checker/checker.py \
+  --student-dir piscine_python/module00 --module 0 \
+  --trace-dir /tmp/piscine-python-traces/module00
+```
+
+`PISCINE_PYTHON_TESTER` peut être défini pour utiliser un checker compatible à la
+place de celui embarqué. Les environnements Python du projet sont gérés par
+`install_all.sh`; les traces du runner sont conservées dans un répertoire ignoré.
 
 ## Bonus
 

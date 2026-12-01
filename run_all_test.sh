@@ -79,8 +79,9 @@ Usage: ./run_all_test.sh [options]
 Lance séquentiellement les suites de tests connues du dépôt. Par défaut, aucun
 paquet n'est installé et aucun service n'est démarré. Les options --with-vm et
 --with-quarkus peuvent respectivement lancer une VM temporaire ou des Dev Services
-qui utilisent Docker/Podman. Les testeurs externes sont sélectionnés par défaut,
-mais nécessitent les variables de chemin correspondantes. Les journaux sont conservés dans /tmp.
+qui utilisent Docker/Podman. Le checker de référence Piscine Python (00–08)
+est fourni dans le dépôt et lancé par défaut; le testeur Codexion nécessite
+CODEXION_TESTER. Les journaux sont conservés dans /tmp.
 
 Sélection (uniquement pour cette exécution; relancer sans filtre réactive tout):
   --only LISTE          N'exécuter que ces identifiants (séparés par des virgules)
@@ -95,8 +96,8 @@ Options:
   --with-vm             Ajouter les tests Born2BeRoot en VM émulée (longs)
   --with-quarkus        Ajouter les tests Maven Q00 à Q04 (Q02/Q04 demandent
                         un runtime de conteneurs opérationnel)
-  --with-external       Activer les testeurs externes (déjà activés par défaut)
-  --no-external         Désactiver temporairement les testeurs externes
+  --with-external       Activer les suites externes (actives par défaut)
+  --no-external         Désactiver temporairement le checker Python et Codexion
   --dry-run             Afficher le plan sans lancer les tests ni toucher au cache
   --verbose             Afficher la sortie complète de chaque projet (force la relance)
   --rerun-all           Relancer même les suites déjà validées proprement en cache
@@ -114,10 +115,11 @@ Exemples:
 
 Les tests sont toujours séquentiels. Les scripts de projet peuvent créer leurs
 binaires et fichiers de test ignorés par Git; aucun `clean` général n'est lancé.
-Les tests Born2BeRoot en VM et Maven/Dev Services restent optionnels. Les testeurs
-externes sont activés par défaut, mais ne s'exécutent que si CODEXION_TESTER et/ou
-PISCINE_PYTHON_TESTER pointent vers des fichiers valides; utiliser --no-external
-pour les désactiver. Les suites non disponibles sont signalées comme SKIP, pas comme PASS.
+Les tests Born2BeRoot en VM et Maven/Dev Services restent optionnels. Le checker
+Piscine Python 00–08 est embarqué et actif par défaut; PISCINE_PYTHON_TESTER peut
+le remplacer. Le testeur externe Codexion s'exécute si CODEXION_TESTER est défini.
+Utiliser --no-external pour désactiver les deux suites. Les suites non disponibles
+sont signalées comme SKIP, pas comme PASS.
 Une suite réussie sans avertissement, erreur ni skip est mémorisée dans le
 cache JSON (~/.cache/my_42_cursus/run_all_test.json, ou
 $XDG_CACHE_HOME/my_42_cursus/run_all_test.json), hors du dépôt: il survit à
@@ -221,7 +223,7 @@ while (($#)); do
 				case "$id" in
 					born2beroot-vm) printf '  %-25s %s\n' "$id" '[optionnel: --with-vm]' ;;
 					codexion) printf '  %-25s %s\n' "$id" '[actif par défaut: CODEXION_TESTER requis]' ;;
-					piscine_python_reference) printf '  %-25s %s\n' "$id" '[actif par défaut: PISCINE_PYTHON_TESTER requis]' ;;
+					piscine_python_reference) printf '  %-25s %s\n' "$id" '[checker embarqué; override facultatif]' ;;
 					quarkus-*) printf '  %-25s %s\n' "$id" '[optionnel: --with-quarkus]' ;;
 					*) printf '  %s\n' "$id" ;;
 				esac
@@ -954,14 +956,9 @@ main() {
 			python3 run_tests.py
 	fi
 	if ((WITH_EXTERNAL)); then
-		if [[ -n "${PISCINE_PYTHON_TESTER:-}" ]]; then
-			local_python_reference
-		else
-			skip_suite piscine_python_reference 'Piscine Python (checker externe 00–08)' \
-			'PISCINE_PYTHON_TESTER absent; définir cette variable pour exécuter le checker externe.'
-		fi
+		local_python_reference
 	else
-		skip_suite piscine_python_reference 'Piscine Python (checker externe 00–08)' \
+		skip_suite piscine_python_reference 'Piscine Python (checker de référence 00–08)' \
 			'option désactivée avec --no-external.'
 	fi
 	if skip_if_dependency_missing a_maze_ing 'A-Maze-ing' "$ROOT_DIR/a_maze_ing" \
@@ -1143,24 +1140,33 @@ main() {
 }
 
 local_python_reference() {
-	local tester="${PISCINE_PYTHON_TESTER:-}"
-	[[ -n "$tester" ]] || { skip_suite piscine_python_reference 'Piscine Python (checker externe 00–08)' 'PISCINE_PYTHON_TESTER absent.'; return 0; }
+	local student_root="$ROOT_DIR/piscine_python"
+	local trace_root="$student_root/.reference-checker-traces"
+	local tester="${PISCINE_PYTHON_TESTER:-$student_root/reference_checker/checker.py}"
 	[[ "$tester" == /* ]] || tester="$CALLER_DIR/$tester"
 	if [[ -d "$tester" ]]; then tester="$tester/checker.py"; fi
 	if [[ ! -f "$tester" ]]; then
-		skip_suite piscine_python_reference 'Piscine Python (checker externe 00–08)' "checker introuvable: $tester"
+		skip_suite piscine_python_reference 'Piscine Python (checker de référence 00–08)' "checker introuvable: $tester"
 		return 0
 	fi
-	run_suite piscine_python_reference 'Piscine Python (checker externe 00–08)' "$ROOT_DIR" \
+	run_suite piscine_python_reference 'Piscine Python (checker de référence 00–08)' "$student_root" \
 		bash -c '
-			set -e
+			set -u
 			tester=$1
 			root=$2
+			trace_root=$3
+			status=0
 			for number in 0 1 2 3 4 5 6 7 8; do
 				module_dir=$(printf "%02d" "$number")
-				python3 "$tester" --student-dir "$root/module$module_dir" --module "$number"
+				if ! python3 "$tester" \
+					--student-dir "$root/module$module_dir" \
+					--module "$number" \
+					--trace-dir "$trace_root/module$module_dir"; then
+					status=1
+				fi
 			done
-		' _ "$tester" "$ROOT_DIR/piscine_python"
+			exit "$status"
+		' _ "$tester" "$student_root" "$trace_root"
 }
 
 codexion_external() {
