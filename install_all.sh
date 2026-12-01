@@ -567,12 +567,19 @@ install_python_venv_for_project() {
 
 install_django_pool_environment() {
 	local django_root="$ROOT_DIR/django_pool"
+	local file
 	local -a files=()
 	mapfile -d '' -t files < <(find "$django_root" -type f -name 'requirements*.txt' \
 		-not -path '*/.git/*' -not -path '*/.venv/*' -not -path '*/venv/*' -print0 | sort -z)
+	# d04/ex02 and ex03 use singular requirement.txt manifests. Include them
+	# explicitly so the shared venv installs and fingerprints BeautifulSoup.
+	for file in "$django_root/d04_lib/ex02/requirement.txt" \
+		"$django_root/d04_lib/ex03/requirement.txt"; do
+		[[ ! -f "$file" ]] || files+=("$file")
+	done
 	[[ ${#files[@]} -gt 0 ]] || return 0
-	# d04/ex03 declares BeautifulSoup in a singular `requirement.txt`, which
-	# the recursive `requirements*.txt` scan above intentionally does not pick up.
+	# d04/ex04's psycopg2 source requirement is intentionally replaced by the
+	# binary distribution below to avoid requiring PostgreSQL build headers.
 	install_python_venv_for_project "$django_root" 'requests beautifulsoup4 html5lib psycopg2-binary' "${files[@]}"
 }
 
