@@ -36,6 +36,25 @@ skip=0
 say()  { printf '%s\n' "$*"; }
 head_() { printf '\n\033[1;34m== %s ==\033[0m\n' "$*"; }
 
+PROGRESS_ENABLED="${B2BR_PROGRESS_ENABLED:-0}"
+PROGRESS_TOTAL="${B2BR_PROGRESS_TOTAL:-0}"
+PROGRESS_DONE="${B2BR_PROGRESS_DONE:-0}"
+progress_emit() {
+	[ "$PROGRESS_ENABLED" = "1" ] && [[ "$PROGRESS_TOTAL" =~ ^[1-9][0-9]*$ ]] || return 0
+	local label="$1" percent=100
+	percent=$((PROGRESS_DONE * 100 / PROGRESS_TOTAL))
+	printf 'B2BR_PROGRESS: %d%% (%d/%d) — %s\n' \
+		"$percent" "$PROGRESS_DONE" "$PROGRESS_TOTAL" "$label"
+}
+progress_current() {
+	progress_emit "$1 — en cours"
+}
+progress_advance() {
+	PROGRESS_DONE=$((PROGRESS_DONE + 1))
+	[ "$PROGRESS_DONE" -le "$PROGRESS_TOTAL" ] || PROGRESS_DONE="$PROGRESS_TOTAL"
+	progress_emit "$1"
+}
+
 # --- 1. Provision a machine the testers can inspect -------------------------
 head_ "Provisioning the emulated VM ($IMAGE)"
 if [ -d "$IMAGE" ]; then
@@ -64,6 +83,7 @@ run_tester() {
 	for a in "$@"; do extra="$extra ${a}"; done
 
 	head_ "$name"
+	progress_current "testeur communautaire : $name"
 	log=$(mktemp)
 	# The testers assume they were started through sudo by the evaluator, so
 	# $SUDO_USER is the login they compare the hostname against.  These scripts
@@ -94,6 +114,7 @@ run_tester() {
 		printf '  %sSKIP%s %-34s no verdict found (rc=%d)\n' \
 			$'\033[1;33m' $'\033[0m' "$name" "$rc"
 		printf '        log: %s\n' "$log"
+		progress_advance "testeur communautaire terminé : $name"
 		return
 	fi
 	if [ "$ko" = "0" ]; then
@@ -111,6 +132,7 @@ run_tester() {
 		fi
 		rm -f "$clean"
 	fi
+	progress_advance "testeur communautaire terminé : $name"
 }
 
 # The testers were written for different assumptions:

@@ -591,6 +591,7 @@ reset_test_environment() {
 	unset B2BR_DISK B2BR_PROVIDER B2BR_EMULATED B2BR_SYSPATH B2BR_IN_VM
 	unset B2BR_VM_DIR B2BR_VM_CMD B2BR_VM_PROJECT B2BR_VM_LOGIN B2BR_VM_HOSTNAME
 	unset B2BR_VM_STAGE B2BR_HOST_SSL_CNF B2BR_VM_PERSIST
+	unset B2BR_PROGRESS_ENABLED B2BR_PROGRESS_TOTAL B2BR_PROGRESS_DONE
 	unset JAVA_TOOL_OPTIONS JDK_JAVA_OPTIONS MAVEN_OPTS MAVEN_ARGS
 	unset UV_PROJECT_ENVIRONMENT UV_CACHE_DIR BASH_ENV ENV
 	unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY
@@ -653,6 +654,25 @@ run_suite() {
 			[[ ! -x .venv/bin/python ]] || PATH="$PWD/.venv/bin:$PATH"
 			"$@"
 		) 2>&1 | tee "$log_file"
+		rc=${PIPESTATUS[0]}
+	elif [[ "$id" == "born2beroot-vm" ]]; then
+		# Relay the end-to-end Born2BeRoot VM/setup/test percentages without
+		# flooding the terminal with every assertion and community-test line.
+		(
+			cd -- "$cwd" || exit 125
+			reset_test_environment
+			[[ ! -x .venv/bin/python ]] || PATH="$PWD/.venv/bin:$PATH"
+			"$@"
+		) 2>&1 | tee "$log_file" | grep --line-buffered '^B2BR_PROGRESS:'
+		rc=${PIPESTATUS[0]}
+	elif [[ "$id" == "pipex" ]]; then
+		# Relay Pipex's layer/tester percentages while preserving full logs.
+		(
+			cd -- "$cwd" || exit 125
+			reset_test_environment
+			[[ ! -x .venv/bin/python ]] || PATH="$PWD/.venv/bin:$PATH"
+			"$@"
+		) 2>&1 | tee "$log_file" | grep --line-buffered '^PIPEX_PROGRESS:'
 		rc=${PIPESTATUS[0]}
 	elif [[ "$id" == "ft_printf" ]]; then
 		# Keep the full output in the log, but show only progress markers live.

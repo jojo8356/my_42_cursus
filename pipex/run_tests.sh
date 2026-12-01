@@ -16,7 +16,7 @@
 #
 #  Usage:
 #     ./run_tests.sh              everything
-#     ./run_tests.sh --quick      layers 1-4 only (no sanitizer rebuild)
+#     ./run_tests.sh --quick      layers 1-4 only (skip memory + community)
 #     ./run_tests.sh --no-community
 #     ./run_tests.sh --layer X    run one layer: static|mandatory|bonus|
 #                                 robustness|memory|community
@@ -31,12 +31,21 @@ while [ $# -gt 0 ]; do
 	case "$1" in
 		--quick) QUICK=1 ;;
 		--no-community) COMMUNITY=0 ;;
-		--layer) shift; ONLY="${1:-}" ;;
+		--layer)
+			shift
+			if [ $# -eq 0 ]; then echo "--layer requires a layer name" >&2; exit 1; fi
+			ONLY="$1"
+			;;
 		-h|--help) sed -n '3,22p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
 		*) echo "unknown option: $1" >&2; exit 1 ;;
 	esac
 	shift
 done
+case "$ONLY" in
+	""|static|mandatory|bonus|robustness|memory|community) ;;
+	*) echo "unknown layer: $ONLY" >&2; exit 1 ;;
+esac
+if [ "$QUICK" -eq 1 ]; then COMMUNITY=0; fi
 
 BOLD=$'\033[1m'; DIM=$'\033[2m'
 GREEN=$'\033[32m'; RED=$'\033[31m'; YELLOW=$'\033[33m'; BLUE=$'\033[34m'
@@ -48,10 +57,37 @@ SKIPPED=0
 
 want() { [ -z "$ONLY" ] || [ "$ONLY" = "$1" ]; }
 
+PROGRESS_TOTAL=0
+for layer in static mandatory bonus robustness; do
+	if want "$layer"; then PROGRESS_TOTAL=$((PROGRESS_TOTAL + 1)); fi
+done
+if [ "$QUICK" -eq 0 ] && want memory; then
+	PROGRESS_TOTAL=$((PROGRESS_TOTAL + 1))
+fi
+if [ "$COMMUNITY" -eq 1 ] && want community; then
+	PROGRESS_TOTAL=$((PROGRESS_TOTAL + 3))
+fi
+PROGRESS_DONE=0
+
+progress_emit() {
+	[ "$PROGRESS_TOTAL" -gt 0 ] || return 0
+	local label="$1" percent
+	percent=$((PROGRESS_DONE * 100 / PROGRESS_TOTAL))
+	printf 'PIPEX_PROGRESS: %d%% (%d/%d) — %s\n' \
+		"$percent" "$PROGRESS_DONE" "$PROGRESS_TOTAL" "$label" >&2
+}
+progress_current() { progress_emit "$1 — en cours"; }
+progress_advance() {
+	PROGRESS_DONE=$((PROGRESS_DONE + 1))
+	[ "$PROGRESS_DONE" -le "$PROGRESS_TOTAL" ] || PROGRESS_DONE="$PROGRESS_TOTAL"
+	progress_emit "$1"
+}
+
 # run_layer <name> <script> [args...]
 run_layer() {
 	local name=$1; shift
 	[ -n "$ONLY" ] && [ "$ONLY" != "$name" ] && return 0
+	progress_current "couche $name"
 	printf '%s\n' "${BLUE}=== Layer: $name ===${NC}"
 	local out rc
 	out=$("$@" 2>&1)
@@ -67,6 +103,7 @@ run_layer() {
 		printf '  %sFAIL%s %-20s %s\n' "$RED" "$NC" "$name" "$(printf '%s' "$line" | sed 's/^ *//; s/\x1b\[[0-9;]*m//g')"
 	fi
 	printf '\n'
+	progress_advance "couche $name terminée"
 }
 
 echo "============================================================"
@@ -74,15 +111,18 @@ echo "  pipex — full test suite"
 echo "  $(cc --version | head -1)"
 echo "============================================================"
 echo
+progress_emit "démarrage des tests Pipex"
 
 # ---------------------------------------------------------------------------
 if want static; then
+	progress_current "couche static"
 	printf '%s\n' "${BLUE}=== Layer: static ===${NC}"
 	out=$(bash tests/cases/00-static.sh 2>&1); rc=$?
 	printf '%s\n' "$out" | grep -E 'KO|passed' | sed 's/^/    /'
 	line=$(printf '%s\n' "$out" | grep -E 'static: [0-9]+ passed' | tail -1 | sed 's/\x1b\[[0-9;]*m//g; s/^ *//')
 	if [ "$rc" -eq 0 ]; then PASSED=$((PASSED + 1)); printf '  %sPASS%s %-20s %s\n\n' "$GREEN" "$NC" static "$line"
 	else FAILED=$((FAILED + 1)); printf '  %sFAIL%s %-20s %s\n\n' "$RED" "$NC" static "$line"; fi
+	progress_advance "couche static terminée"
 fi
 
 if want mandatory; then
@@ -94,11 +134,13 @@ fi
 if want robustness; then
 	run_layer robustness bash tests/cases/30-robustness.sh
 fi
-if [ "$QUICK" -eq 0 ] && want memory; then
-	run_layer memory bash tests/cases/40-memory.sh
-elif [ "$QUICK" -eq 1 ]; then
-	SKIPPED=$((SKIPPED + 1))
-	printf '  %sSKIP%s %-20s --quick\n\n' "$YELLOW" "$NC" memory
+if want memory; then
+	if [ "$QUICK" -eq 0 ]; then
+		run_layer memory bash tests/cases/40-memory.sh
+	else
+		SKIPPED=$((SKIPPED + 1))
+		printf '  %sSKIP%s %-20s --quick\n\n' "$YELLOW" "$NC" memory
+	fi
 fi
 
 # ---------------------------------------------------------------------------
@@ -108,6 +150,7 @@ fi
 # edit ("ADJUST PATH TO PIPEX DIRECTORY IF NECESSARY").
 community_vfurmane() {
 	local d=tests/community/vfurmane
+	progress_current "testeur communautaire vfurmane"
 	cat > "$d/config.vars" <<-EOF
 	PROJECT_DIRECTORY='../../..'
 	CHECK_UPDATE=0
@@ -121,30 +164,36 @@ community_vfurmane() {
 	okc=$(printf '%s\n' "$out" | grep -cE '\[OK\]' || true)
 	if [ "$ko" -eq 0 ] && [ "$okc" -gt 0 ]; then
 		printf '  \033[1;34mvfurmane\033[0m: %d passed, 0 failed\n' "$okc"
+		progress_advance "testeur vfurmane terminé"
 		return 0
 	fi
 	printf '  \033[1;34mvfurmane\033[0m: %d passed, %d failed\n' "$okc" "$ko"
 	printf '%s\n' "$out" | grep -E '\[KO\]' | head -10
+	progress_advance "testeur vfurmane terminé"
 	return 1
 }
 
 community_michmos() {
 	local d=tests/community/michmos
 	local out
+	progress_current "testeur communautaire michmos"
 	out=$(cd "$d" && timeout 900 ./run.sh 2>&1 | sed 's/\x1b\[[0-9;]*m//g')
 	local ko okc
 	ko=$(printf '%s\n' "$out" | grep -cE '\[KO\]' || true)
 	okc=$(printf '%s\n' "$out" | sed -n 's/^# *[0-9]*:.*\[OK\].*$/x/p' | wc -l)
 	if [ "$ko" -eq 0 ] && [ "$okc" -gt 0 ]; then
 		printf '  \033[1;34mmichmos\033[0m: %d passed, 0 failed\n' "$okc"
+		progress_advance "testeur michmos terminé"
 		return 0
 	fi
 	printf '  \033[1;34mmichmos\033[0m: %d passed, %d failed\n' "$okc" "$ko"
 	printf '%s\n' "$out" | grep -E '\[KO\]' | head -10
+	progress_advance "testeur michmos terminé"
 	return 1
 }
 
 community_yoo0lh() {
+	progress_current "testeur communautaire yoo0lh"
 	# This tester expects to live *inside* the project (it calls ../pipex and
 	# `make -C ../`). Copying it to a scratch directory keeps the repository
 	# clean while running it exactly as its author intended.
@@ -164,21 +213,34 @@ community_yoo0lh() {
 	rm -rf "$scratch"
 	if [ "$ko" -eq 0 ] && [ "$okc" -gt 0 ]; then
 		printf '  \033[1;34myoo0lh\033[0m: %d passed, 0 failed\n' "$okc"
+		progress_advance "testeur yoo0lh terminé"
 		return 0
 	fi
 	printf '  \033[1;34myoo0lh\033[0m: %d passed, %d failed\n' "$okc" "$ko"
+	progress_advance "testeur yoo0lh terminé"
 	return 1
 }
 
+run_community_tester() {
+	local tester="$1" output_file rc=0
+	output_file=$(mktemp) || return 1
+	if "$tester" > "$output_file"; then
+		rc=0
+	else
+		rc=$?
+	fi
+	sed 's/^/    /' "$output_file"
+	rm -f "$output_file"
+	return "$rc"
+}
+
 if [ "$COMMUNITY" -eq 1 ] && want community; then
+	progress_current "couche community"
 	printf '%s\n' "${BLUE}=== Layer: community testers (kept verbatim) ===${NC}"
 	bad=0
-	out=$(community_vfurmane) || bad=1
-	printf '%s\n' "$out" | sed 's/^/    /'
-	out=$(community_michmos) || bad=1
-	printf '%s\n' "$out" | sed 's/^/    /'
-	out=$(community_yoo0lh) || bad=1
-	printf '%s\n' "$out" | sed 's/^/    /'
+	run_community_tester community_vfurmane || bad=1
+	run_community_tester community_michmos || bad=1
+	run_community_tester community_yoo0lh || bad=1
 	if [ "$bad" -eq 0 ]; then
 		PASSED=$((PASSED + 1))
 		printf '  %sPASS%s %-20s %s\n\n' "$GREEN" "$NC" community "3 testers, all checks green"
@@ -186,9 +248,10 @@ if [ "$COMMUNITY" -eq 1 ] && want community; then
 		FAILED=$((FAILED + 1))
 		printf '  %sFAIL%s %-20s %s\n\n' "$RED" "$NC" community "at least one tester failed"
 	fi
-elif [ "$COMMUNITY" -eq 0 ]; then
+elif [ "$COMMUNITY" -eq 0 ] && want community; then
 	SKIPPED=$((SKIPPED + 1))
-	printf '  %sSKIP%s %-20s --no-community\n\n' "$YELLOW" "$NC" community
+	if [ "$QUICK" -eq 1 ]; then skip_reason="--quick"; else skip_reason="--no-community"; fi
+	printf '  %sSKIP%s %-20s %s\n\n' "$YELLOW" "$NC" community "$skip_reason"
 fi
 
 # ---------------------------------------------------------------------------
