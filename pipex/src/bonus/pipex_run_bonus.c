@@ -66,6 +66,10 @@ static int	px_reap(pid_t *pids, int n)
 	return (ret);
 }
 
+/*
+** The child inherits a private copy of the parent's pid table. Free it before
+** starting the command so early-exit paths remain clean under Memcheck.
+*/
 static int	px_spawn_one(t_px *px, pid_t *pids, int i)
 {
 	int	pfd[2];
@@ -77,18 +81,11 @@ static int	px_spawn_one(t_px *px, pid_t *pids, int i)
 	pids[i] = fork();
 	if (pids[i] < 0)
 	{
-		if (pfd[0] >= 0)
-			close(pfd[0]);
-		if (pfd[1] >= 0)
-			close(pfd[1]);
+		px_close_ends(px, pfd, 0);
 		return (-1);
 	}
 	if (pids[i] == 0)
 	{
-		/* This forked child inherits the parent's heap-backed pid table.
-		** Free its private copy before any early-exit path; Memcheck reports
-		** inherited, still-reachable blocks when all leak kinds are errors.
-		*/
 		free(pids);
 		px_child(px, pfd, i);
 	}
