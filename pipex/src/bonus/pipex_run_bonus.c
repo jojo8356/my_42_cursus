@@ -84,7 +84,14 @@ static int	px_spawn_one(t_px *px, pid_t *pids, int i)
 		return (-1);
 	}
 	if (pids[i] == 0)
+	{
+		/* This forked child inherits the parent's heap-backed pid table.
+		** Free its private copy before any early-exit path; Memcheck reports
+		** inherited, still-reachable blocks when all leak kinds are errors.
+		*/
+		free(pids);
 		px_child(px, pfd, i);
+	}
 	if (i < px->ncmd - 1)
 		close(pfd[1]);
 	if (px->prev >= 0 && px->prev != px->in_fd)

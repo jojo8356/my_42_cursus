@@ -96,15 +96,35 @@ clean_run "here_doc no limiter"  "$TMP/pipex_b" here_doc END cat "wc -l" "$TMP/h
 clean_run "here_doc chain"       "$TMP/pipex_b" here_doc END grep x "tr a-z A-Z" cat "wc -c" "$TMP/h" < "$TMP/here"
 clean_run "here_doc bad command" "$TMP/pipex_b" here_doc END "not-a-command" cat "$TMP/h" < "$TMP/here"
 
-echo "== 6. No still-reachable block on the error path =="
-# A leak that only happens when a command cannot be found is the most common
-# pipex leak: px_split() allocates the argv and execve() never returns.
+echo "== 6. Valgrind: inherited heap on early child exits =="
 if command -v valgrind >/dev/null 2>&1; then
-	valgrind --leak-check=full --error-exitcode=99 -q \
-		./pipex "$TMP/in" "not-a-command" cat "$TMP/o" >/dev/null 2>&1
-	[ $? -ne 99 ] && ok || ko "valgrind found a leak on the execve error path"
+	if cc -Wall -Wextra -Werror -g -I include $BONS libft/libft.a -o "$TMP/pipex_b_valgrind" 2>"$TMP/valgrind-build.log"; then
+		valgrind_case() {
+			local label=$1
+			local rc
+			shift
+			timeout 60 valgrind --quiet --leak-check=full --show-leak-kinds=all --errors-for-leak-kinds=all --error-exitcode=99 "$TMP/pipex_b_valgrind" "$@" > /dev/null 2>"$TMP/valgrind.log"
+			rc=$?
+			if [ "$rc" -eq 99 ] || [ "$rc" -eq 124 ] || [ "$rc" -ge 128 ] || grep -qE 'ERROR SUMMARY: [1-9]' "$TMP/valgrind.log"; then
+				ko "$label: Valgrind reported an error"
+				grep -E 'lost:|still reachable:|ERROR SUMMARY:' "$TMP/valgrind.log" | tail -8
+			else
+				ok
+			fi
+		}
+		valgrind_case "unwritable outfile (#14)" "$TMP/in" "cat -e" "cat -e" "$TMP/outdir"
+		valgrind_case "unwritable outfile after sleep (#15)" "$TMP/in" "sleep 0" "cat -e" "$TMP/outdir"
+		valgrind_case "missing infile and outfile (#16)" "$TMP/nope" "cat -e" "cat -e" "$TMP/outdir"
+		valgrind_case "unknown first command (#17)" "$TMP/in" "not-a-command" "cat -e" "$TMP/o"
+		valgrind_case "unknown last command (#18)" "$TMP/in" "cat -e" "not-a-command" "$TMP/o"
+		valgrind_case "empty first command (#24)" "$TMP/in" "" "cat -e" "$TMP/o"
+		valgrind_case "empty last command (#25)" "$TMP/in" "cat -e" "" "$TMP/o"
+	else
+		ko "could not build the normal bonus binary for Valgrind"
+		head -8 "$TMP/valgrind-build.log"
+	fi
 else
-	ok
+	printf '  [INFO] Valgrind unavailable; ASan/LSan checks above remain active.\n'
 fi
 
 printf '\n  \033[1;34mmemory\033[0m: %d passed, %d failed\n' "$PASS" "$FAIL"
