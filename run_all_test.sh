@@ -139,11 +139,14 @@ La suite communautaire clone temporairement `somethingthaticantdecide/FWA` au co
 de notre code. Le testeur externe Codexion s'exécute si CODEXION_TESTER est défini.
 Utiliser --no-external pour désactiver le checker Python, FWA communautaire et Codexion.
 Les suites non disponibles sont signalées comme SKIP, pas comme PASS.
-Une suite réussie sans avertissement, erreur ni skip est mémorisée dans le
+Une suite réussie sans avertissement, erreur ni skip de test est mémorisée dans le
 cache JSON (~/.cache/my_42_cursus/run_all_test.json, ou
 $XDG_CACHE_HOME/my_42_cursus/run_all_test.json), hors du dépôt: il survit à
-`git pull`. Les mises à jour du runner n'invalident pas les autres suites; une
-suite n'est relancée que si ses propres fichiers ou sa commande changent.
+`git pull`. Les deux diagnostics informatifs « skipped from being wired in via Service
+Loaders » de `fwa_community` sont explicitement ignorés par le vérificateur; les autres
+avertissements, erreurs et skips réels continuent à interdire le cache. Les mises à jour
+du runner n'invalident pas les autres suites; une suite n'est relancée que si ses propres
+fichiers ou sa commande changent.
 Utiliser --rerun-all pour forcer une nouvelle exécution.
 USAGE
 }
@@ -530,13 +533,14 @@ PY
 }
 
 cache_log_is_clean() {
-	local log_file="$1"
-	python3 - "$log_file" <<'PY'
+	local log_file="$1" suite_id="$2"
+	python3 - "$log_file" "$suite_id" <<'PY'
 import re
 import sys
 from pathlib import Path
 
 text = Path(sys.argv[1]).read_text(encoding='utf-8', errors='replace')
+suite_id = sys.argv[2]
 text = re.sub(r'\x1b\[[0-?]*[ -/]*[@-~]', '', text)
 severity_line = re.compile(
     r'^\s*\[(?:warn(?:ing)?|error|fatal)\]\s*'
@@ -587,8 +591,26 @@ positive_count = re.compile(
     re.IGNORECASE,
 )
 passing_assertion = re.compile(r'^\s*\[PASS\](?:\s|$)', re.IGNORECASE)
+fwa_service_loader_note = re.compile(
+    r'\bskipped from being wired in via Service Loaders\b', re.IGNORECASE,
+)
+test_summary_or_skip_count = re.compile(
+    r'\btests?\s+run\s*:\s*\d+'
+    r'|\b(?:tests?|checks?)\s+(?:skipped|ignored)\s*[:=]\s*[1-9]\d*',
+    re.IGNORECASE,
+)
 rejected = []
 for line_number, line in enumerate(text.splitlines(), start=1):
+    # The pinned community project emits these two informational ServiceLoader
+    # notes; they are not skipped JUnit tests. Keep this exception scoped to
+    # that suite and never ignore a warning/error or a test-result/count line.
+    if (
+        suite_id == 'fwa_community'
+        and fwa_service_loader_note.search(line)
+        and not severity_line.search(line)
+        and not test_summary_or_skip_count.search(line)
+    ):
+        continue
     is_passing_assertion = passing_assertion.match(line) is not None
     has_zero_skip = zero_skip.search(line) is not None
     has_nonzero_skip = positive_skip.search(line) is not None or (
@@ -961,7 +983,7 @@ run_suite() {
 		PASS_COUNT=$((PASS_COUNT + 1))
 		printf '%bPASS%b %s (%ss) — log: %s\n' "$C_OK" "$C_RESET" "$id" "$elapsed" "$log_file"
 		if [[ -n "$fingerprint" ]]; then
-			if ! cache_log_is_clean "$log_file"; then
+			if ! cache_log_is_clean "$log_file" "$id"; then
 				info "$id — réussite non mise en cache: avertissement, erreur, échec ou skip détecté."
 			elif ! post_fingerprint="$(suite_fingerprint "$id" "$cwd" "$@" 2>/dev/null)"; then
 				warn "$id — empreinte finale impossible; résultat non mis en cache."
