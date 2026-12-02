@@ -15,61 +15,61 @@
 #include "log.h"
 #include "dongle.h"
 
-static int	coder_compile(t_coder *c, t_sim *sim)
+static void	coder_compile(t_coder *c, t_sim *sim)
 {
-	int	done;
-
 	pthread_mutex_lock(&c->state_mutex);
-	c->compile_count = c->compile_count + 1;
+	c->compile_count++;
 	c->last_compile_start = rel_now_ms(sim);
-	if (c->compile_count >= sim->n_compiles)
-		done = 1;
-	else
-		done = 0;
 	pthread_mutex_unlock(&c->state_mutex);
 	log_event(sim, c->id, "is compiling");
 	sim_sleep(sim, sim->tc);
-	return (done);
 }
 
-static t_waiter	*coder_take(t_coder *c, t_sim *sim, t_dongle *d)
-{
-	t_waiter	*w;
-
-	w = dongle_acquire(d, c, sim);
-	if (w == NULL)
-		return (NULL);
-	log_event(sim, c->id, "has taken a dongle");
-	return (w);
-}
-
-static void	release_pair(t_dongle *d1, t_waiter *w1, t_dongle *d2, t_waiter *w2)
-{
-	t_sim	*sim;
-
-	sim = w1->coder->sim;
-	dongle_release(d1, w1, sim);
-	dongle_release(d2, w2, sim);
-}
-
-static int	coder_iterate(t_coder *c, t_sim *sim, t_dongle *d1, t_dongle *d2)
+static int	coder_compile_single(t_coder *c, t_sim *sim, t_dongle *d)
 {
 	t_waiter	*w1;
 	t_waiter	*w2;
 
-	if (stop_is_set(sim) != 0)
-		return (-1);
-	w1 = coder_take(c, sim, d1);
+	w1 = dongle_acquire(d, c, sim);
 	if (w1 == NULL)
 		return (-1);
-	w2 = coder_take(c, sim, d2);
+	log_event(sim, c->id, "has taken a dongle");
+	w2 = dongle_acquire(d, c, sim);
 	if (w2 == NULL)
 	{
-		dongle_release(d1, w1, sim);
+		dongle_release(d, w1, sim);
 		return (-1);
 	}
+	log_event(sim, c->id, "has taken a dongle");
 	coder_compile(c, sim);
-	release_pair(d1, w1, d2, w2);
+	dongle_release(d, w1, sim);
+	dongle_release(d, w2, sim);
+	return (0);
+}
+
+static int	coder_compile_pair(t_coder *c, t_sim *sim,
+		t_dongle *d1, t_dongle *d2)
+{
+	t_waiter	*w;
+
+	w = dongle_acquire_pair(d1, d2, c, sim);
+	if (w == NULL)
+		return (-1);
+	log_event(sim, c->id, "has taken a dongle");
+	log_event(sim, c->id, "has taken a dongle");
+	coder_compile(c, sim);
+	dongle_release_pair(d1, d2, w, sim);
+	return (0);
+}
+
+static int	coder_iterate(t_coder *c, t_sim *sim, t_dongle *d1, t_dongle *d2)
+{
+	if (stop_is_set(sim) != 0)
+		return (-1);
+	if (d1 == d2 && coder_compile_single(c, sim, d1) < 0)
+		return (-1);
+	if (d1 != d2 && coder_compile_pair(c, sim, d1, d2) < 0)
+		return (-1);
 	if (stop_is_set(sim) != 0)
 		return (-1);
 	log_event(sim, c->id, "is debugging");

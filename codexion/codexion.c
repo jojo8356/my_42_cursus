@@ -11,8 +11,6 @@
 /* ************************************************************************** */
 #include "codexion.h"
 #include "utils.h"
-#include "log.h"
-#include "dongle.h"
 #include "coder.h"
 #include "monitor.h"
 #include <stdio.h>
@@ -58,57 +56,6 @@ static int	parse_args(int argc, char **argv, t_sim *sim)
 	if (sim->edf == 0 && strcmp(argv[8], "fifo") != 0)
 		return (0);
 	return (1);
-}
-
-static void	init_sim(t_sim *sim)
-{
-	int	i;
-
-	sim->stop = 0;
-	sim->burned_out = 0;
-	sim->start_ms = now_ms();
-	sim->coders = malloc(sizeof(t_coder *) * (size_t)sim->n_coders);
-	sim->dongles = malloc(sizeof(t_dongle *) * (size_t)sim->n_coders);
-	pthread_mutex_init(&sim->stop_mutex, NULL);
-	pthread_cond_init(&sim->stop_cond, NULL);
-	pthread_mutex_init(&sim->log_mutex, NULL);
-	i = 0;
-	while (i < sim->n_coders)
-	{
-		sim->coders[i] = malloc(sizeof(t_coder));
-		sim->coders[i]->id = i + 1;
-		sim->coders[i]->left = (i - 1 + sim->n_coders) % sim->n_coders;
-		sim->coders[i]->right = i;
-		sim->coders[i]->compile_count = 0;
-		sim->coders[i]->last_compile_start = 0;
-		sim->coders[i]->sim = sim;
-		pthread_mutex_init(&sim->coders[i]->state_mutex, NULL);
-		sim->dongles[i] = malloc(sizeof(t_dongle));
-		dongle_init(sim->dongles[i], 4);
-		i++;
-	}
-}
-
-static void	cleanup_sim(t_sim *sim)
-{
-	int	i;
-
-	i = 0;
-	while (i < sim->n_coders)
-	{
-		pthread_mutex_destroy(&sim->coders[i]->state_mutex);
-		free(sim->coders[i]);
-		free(sim->dongles[i]->heap);
-		pthread_mutex_destroy(&sim->dongles[i]->mutex);
-		pthread_cond_destroy(&sim->dongles[i]->cond);
-		free(sim->dongles[i]);
-		i++;
-	}
-	free(sim->coders);
-	free(sim->dongles);
-	pthread_mutex_destroy(&sim->log_mutex);
-	pthread_mutex_destroy(&sim->stop_mutex);
-	pthread_cond_destroy(&sim->stop_cond);
 }
 
 int	main(int argc, char **argv)

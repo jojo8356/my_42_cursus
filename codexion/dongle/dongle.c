@@ -9,15 +9,17 @@
 /*   Updated: 8 Nov by jojo8356 */
 /* ** */
 /* ************************************************************************** */
-/* ** dongle.c - dongle lifecycle: acquire (queued, cooldown) / release ** */
+/* ** dongle.c - single-dongle lifecycle and heap operations ** */
 #include "dongle.h"
 #include "heap.h"
+#include "monitor.h"
 #include "utils.h"
 #include <stdlib.h>
 
 void	dongle_init(t_dongle *d, int cap)
 {
 	d->in_use = 0;
+	d->reservation_epoch = 0;
 	d->released_at = 0;
 	d->heap_cap = cap;
 	d->heap_size = 0;
@@ -27,50 +29,31 @@ void	dongle_init(t_dongle *d, int cap)
 	pthread_cond_init(&d->cond, NULL);
 }
 
-static t_waiter	*make_waiter(t_dongle *d, t_coder *c, t_sim *sim)
-{
-	t_waiter	*w;
-	long long	deadline;
-
-	d->seq = d->seq + 1;
-	w = malloc(sizeof(t_waiter));
-	w->id = c->id;
-	w->coder = c;
-	w->seq = d->seq;
-	pthread_mutex_lock(&c->state_mutex);
-	deadline = c->last_compile_start + sim->tb;
-	pthread_mutex_unlock(&c->state_mutex);
-	if (sim->edf != 0)
-		w->priority = deadline;
-	else
-		w->priority = d->seq;
-	return (w);
-}
-
 void	heap_remove(t_dongle *d, t_waiter *w)
 {
 	int	i;
+	int	last;
 
 	i = 0;
 	while (i < d->heap_size && d->heap[i] != w)
 		i++;
-	if (i < d->heap_size)
-	{
-		d->heap[i] = d->heap[d->heap_size - 1];
-		d->heap_size--;
-		heap_sift_down(d, i);
+	if (i == d->heap_size)
+		return ;
+	last = d->heap_size - 1;
+	d->heap_size = last;
+	if (i == last)
+		return ;
+	d->heap[i] = d->heap[last];
+	if (i > 0 && waiter_less(d->heap[i], d->heap[(i - 1) / 2]))
 		heap_sift_up(d, i);
-	}
+	else
+		heap_sift_down(d, i);
 }
 
-t_waiter	*dongle_acquire(t_dongle *d, t_coder *c, t_sim *sim)
+static t_waiter	*wait_on_dongle(t_dongle *d, t_waiter *w, t_sim *sim)
 {
-	t_waiter	*w;
-	int			free_now;
+	int	free_now;
 
-	w = make_waiter(d, c, sim);
-	pthread_mutex_lock(&d->mutex);
-	heap_push(d, w);
 	while (1)
 	{
 		if (stop_is_set(sim) != 0)
@@ -80,7 +63,7 @@ t_waiter	*dongle_acquire(t_dongle *d, t_coder *c, t_sim *sim)
 			free(w);
 			return (NULL);
 		}
-		free_now = d->in_use == 0 && now_ms() >= d->released_at;
+		free_now = (d->in_use == 0 && now_ms() >= d->released_at);
 		if (d->heap_size > 0 && d->heap[0] == w && free_now)
 		{
 			heap_pop(d);
@@ -90,6 +73,26 @@ t_waiter	*dongle_acquire(t_dongle *d, t_coder *c, t_sim *sim)
 		}
 		pthread_cond_wait(&d->cond, &d->mutex);
 	}
+}
+
+t_waiter	*dongle_acquire(t_dongle *d, t_coder *c, t_sim *sim)
+{
+	t_waiter	*w;
+
+	pthread_mutex_lock(&d->mutex);
+	w = waiter_create(c, sim);
+	if (w == NULL)
+	{
+		pthread_mutex_unlock(&d->mutex);
+		set_stop(sim);
+		return (NULL);
+	}
+	d->seq++;
+	w->seq = d->seq;
+	if (sim->edf == 0)
+		w->priority = w->seq;
+	heap_push(d, w);
+	return (wait_on_dongle(d, w, sim));
 }
 
 void	dongle_release(t_dongle *d, t_waiter *w, t_sim *sim)

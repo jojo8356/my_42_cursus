@@ -26,9 +26,14 @@ void	set_stop(t_sim *sim)
 	i = 0;
 	while (i < sim->n_coders)
 	{
+		pthread_mutex_lock(&sim->dongles[i]->mutex);
 		pthread_cond_broadcast(&sim->dongles[i]->cond);
+		pthread_mutex_unlock(&sim->dongles[i]->mutex);
 		i++;
 	}
+	pthread_mutex_lock(&sim->queue_mutex);
+	pthread_cond_broadcast(&sim->queue_cond);
+	pthread_mutex_unlock(&sim->queue_mutex);
 	pthread_cond_broadcast(&sim->stop_cond);
 }
 
@@ -83,18 +88,15 @@ static int	monitor_check_burnout(t_sim *sim)
 
 static void	monitor_wake_waiters(t_sim *sim)
 {
-	int			i;
 	t_dongle	*d;
 
-	i = 0;
-	while (i < sim->n_coders)
+	if (sim->n_coders == 1)
 	{
-		d = sim->dongles[i];
+		d = sim->dongles[0];
 		pthread_mutex_lock(&d->mutex);
 		if (d->heap_size > 0)
 			pthread_cond_broadcast(&d->cond);
 		pthread_mutex_unlock(&d->mutex);
-		i++;
 	}
 }
 

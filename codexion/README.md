@@ -89,20 +89,20 @@ monotonic, and the burnout message is the last line.
 
 ## Blocking cases handled
 
-- **Deadlock prevention (Coffman's conditions).** Each coder acquires its two
-  dongles in a fixed global order (the dongle with the lower index first),
-  which breaks the *circular wait* condition. With a single coder both
-  dongles are the same object; the coder can hold it only once and therefore
-  can never compile, so it burns out instead of self-deadlocking.
-- **Starvation prevention.** Every dongle keeps a **min-heap** priority queue
-  of its waiters. Under `fifo` the key is the arrival ticket (strictly first
-  come, first served); under `edf` the key is the coder's burnout deadline
-  (`last_compile_start + time_to_burnout`), so the most exhausted coder is
-  served first. No waiter is passed over indefinitely.
-- **Cooldown.** A released dongle stays unavailable for `dongle_cooldown` ms.
-  A dedicated monitor broadcasts on dongles that have waiters, so a waiting
-  coder is woken when a cooldown simply expires (a time-based event that
-  carries no signal of its own).
+- **Deadlock prevention (Coffman's conditions).** A coder requests both
+  neighboring dongles at once; the scheduler grants the pair atomically, so no
+  coder can hold one dongle while waiting for another. With a single coder
+  both dongles are the same object; it cannot acquire a pair and therefore
+  burns out instead of self-deadlocking.
+- **Fair pair scheduling.** Pending two-dongle requests are ordered by one
+  shared comparator: arrival ticket for `fifo`, or the coder's burnout deadline
+  (`last_compile_start + time_to_burnout`) for `edf`. While a higher-priority
+  request waits for a busy or cooling dongle, its other available dongle is
+  reserved against lower-priority conflicting requests; disjoint pairs can
+  still compile.
+- **Cooldown.** Both dongles are released together and stay unavailable for
+  `dongle_cooldown` ms. Pair waiters wake on releases and wait with a timed
+  condition-variable deadline for cooldown expiry; shutdown broadcasts to all.
 - **Burnout precision.** The monitor polls every millisecond and stops the
   simulation within a few ms of a coder's deadline, well under the required
   10 ms tolerance.
@@ -111,10 +111,12 @@ monotonic, and the burnout message is the last line.
 
 ## Thread synchronization mechanisms
 
-- **One mutex + one condition variable per dongle** protect `in_use`,
-  `released_at` and the wait queue. Coders sleep on the condition variable
-  instead of busy-polling and wake correctly whether the trigger was a
-  release, a cooldown expiring, or the simulation stopping.
+- **One simulation queue mutex + condition variable** protect the pending pair
+  requests and each dongle's `in_use`/`released_at` state, and let the scheduler
+  grant both dongles atomically. Coders sleep while queued; releases signal
+  them and cooldown expiry uses a timed wait instead of a busy-poll. The
+  per-dongle mutex/condition pair and min-heap handle the one-coder case, where
+  requesting the same dongle twice must end in burnout.
 - **A per-coder state mutex** protects `compile_count` and
   `last_compile_start`, which are written by the coder's own thread and read
   concurrently by the monitor.

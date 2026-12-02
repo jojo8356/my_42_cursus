@@ -716,6 +716,62 @@ reset_test_environment() {
 	export PYTHONDONTWRITEBYTECODE=1
 }
 
+codexion_progress_filter() {
+	local expected_total="$1" verbose="$2"
+	awk -v expected_total="$expected_total" -v verbose="$verbose" '
+	function report(percent, completed, total) {
+		if (percent > last_percent) {
+			printf "[run_all_test] Codexion: %d%% (%d/%d contrôles terminés).\n", percent, completed, total
+			fflush()
+			last_percent = percent
+		}
+	}
+	BEGIN {
+		completed = 0
+		last_percent = -1
+		actual_total = 0
+	}
+	{
+		if (verbose) print
+		line = $0
+		sub(/^[[:space:]]+/, "", line)
+		if (substr(line, 1, 6) == "[ OK ]" || substr(line, 1, 6) == "[WARN]" || substr(line, 1, 6) == "[FAIL]") {
+			completed++
+			percent = int((completed * 100 + expected_total - 1) / expected_total)
+			if (percent > 99) percent = 99
+			report(percent, completed, expected_total)
+		}
+		if ($1 == "Total" && $2 == ":" && $3 ~ /^[0-9]+$/)
+			actual_total = $3 + 0
+	}
+	END {
+		if (actual_total > 0) {
+			if (completed >= actual_total) percent = 100
+			else percent = int(completed * 100 / actual_total)
+			report(percent, completed, actual_total)
+		}
+	}'
+}
+
+print_codexion_failure_details() {
+	local project_dir="$1" summary_file
+	local failed_log found=0
+	summary_file="$project_dir/test_logs/SUMMARY.txt"
+	[[ -r "$summary_file" ]] || return 0
+	while IFS= read -r failed_log; do
+		failed_log="${failed_log##*-> }"
+		failed_log="${failed_log#"${failed_log%%[![:space:]]*}"}"
+		[[ -n "$failed_log" && -r "$project_dir/test_logs/$failed_log" ]] || continue
+		if ((found == 0)); then
+			printf '  Détails du testeur Codexion:\n'
+		fi
+		found=1
+		printf '  %s\n' "$failed_log"
+		awk '/^=== VERDICT: FAIL ===$/ { show = 1; next } show { print "    " $0 }' \
+			"$project_dir/test_logs/$failed_log"
+	done < <(awk '$1 == "[FAIL]" { print }' "$summary_file")
+}
+
 run_suite() {
 	local id="$1" label="$2" cwd="$3"
 	shift 3
@@ -785,9 +841,24 @@ run_suite() {
 	fi
 
 	local log_file="$RUN_DIR/logs/$id.log" start_time end_time elapsed rc
+	local codexion_expected_total=158 previous_codexion_total=''
+	if [[ "$id" == "codexion" && -r "$cwd/test_logs/SUMMARY.txt" ]]; then
+		previous_codexion_total="$(awk '$1 == "Total" && $2 == ":" { print $3; exit }' "$cwd/test_logs/SUMMARY.txt")"
+		if [[ "$previous_codexion_total" =~ ^[1-9][0-9]*$ ]]; then
+			codexion_expected_total="$previous_codexion_total"
+		fi
+	fi
 	RUN_COUNT=$((RUN_COUNT + 1))
 	start_time=$SECONDS
-	if ((VERBOSE)); then
+	if [[ "$id" == "codexion" ]]; then
+		(
+			cd -- "$cwd" || exit 125
+			reset_test_environment
+			[[ ! -x .venv/bin/python ]] || PATH="$PWD/.venv/bin:$PATH"
+			"$@"
+		) 2>&1 | tee "$log_file" | codexion_progress_filter "$codexion_expected_total" "$VERBOSE"
+		rc=${PIPESTATUS[0]}
+	elif ((VERBOSE)); then
 		(
 			cd -- "$cwd" || exit 125
 			reset_test_environment
@@ -903,6 +974,9 @@ run_suite() {
 			printf '%s\n' '  --- fin du journal ---'
 			tail -n 35 "$log_file" | sed 's/^/  /'
 			printf '%s\n' '  --- fin ---'
+		fi
+		if [[ "$id" == "codexion" ]]; then
+			print_codexion_failure_details "$cwd"
 		fi
 	fi
 	if ((rc == 0)); then
