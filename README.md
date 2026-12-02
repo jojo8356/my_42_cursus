@@ -140,6 +140,7 @@ my_42_cursus/
 ├── setup.sh                            # Host/provider inventory and optional setup orchestration
 ├── install_all.sh                      # Debian/Ubuntu toolchains and isolated project dependencies
 ├── run_all_test.sh                     # Filtered test orchestration, progress, logs and clean-pass cache
+├── test_all.sh                          # Short alias for run_all_test.sh
 ├── scripts/
 │   └── run_tests_virtualbox.sh         # Managed Debian VM runner (VirtualBox default, QEMU optional)
 ├── docs/
@@ -435,9 +436,12 @@ Use the repository-wide runner to execute available suites, or run an individual
 
 # Run Codexion only, forcing a fresh external-checker run
 ./run_all_test.sh --only codexion --rerun-all
+
+# Run our FWA Cinema suite plus the pinned community suite
+./test_all.sh --only fwa_cinema,fwa_community --rerun-all
 ```
 
-Use `--only` / `--skip` to filter suites; `--with-vm` and `--with-quarkus` opt in to optional VM and Maven checks. The Codexion checker is configured by `./install_all.sh --codexion-tester-only` or by setting `CODEXION_TESTER=/path/to/run_all_tests.sh`. For host setup, `./setup.sh --check` is read-only; `./install_all.sh --dry-run` previews Debian/Ubuntu package and environment changes.
+Use `--only` / `--skip` to filter suites; `--with-vm` and `--with-quarkus` opt in to optional VM and Maven checks. The FWA community suite is cloned temporarily at a pinned commit and tests that community project separately; it is not an official evaluator for our implementation. The Codexion checker is configured by `./install_all.sh --codexion-tester-only` or by setting `CODEXION_TESTER=/path/to/run_all_tests.sh`. For host setup, `./setup.sh --check` is read-only; `./install_all.sh --dry-run` previews Debian/Ubuntu package and environment changes.
 
 Individual project pipelines can also be run directly:
 
@@ -792,9 +796,12 @@ Le runner global permet de lancer les suites disponibles ou de filtrer des proje
 
 # Relancer uniquement Codexion, sans utiliser le cache
 ./run_all_test.sh --only codexion --rerun-all
+
+# Lancer FWA Cinema local et les tests FWA communautaires épinglés
+./test_all.sh --only fwa_cinema,fwa_community --rerun-all
 ```
 
-Utilise `--only` / `--skip` pour filtrer les suites ; `--with-vm` et `--with-quarkus` activent les vérifications optionnelles en VM et Maven. Le testeur externe Codexion se configure avec `./install_all.sh --codexion-tester-only` ou `CODEXION_TESTER=/chemin/vers/run_all_tests.sh`. `./setup.sh --check` effectue un inventaire en lecture seule ; `./install_all.sh --dry-run` prévisualise les changements de paquets et d'environnements sur Debian/Ubuntu.
+Utilise `--only` / `--skip` pour filtrer les suites ; `--with-vm` et `--with-quarkus` activent les vérifications optionnelles en VM et Maven. Les tests FWA communautaires sont clonés temporairement à un commit fixe et testent ce dépôt séparément; ils ne sont pas un évaluateur officiel de notre code. Le testeur externe Codexion se configure avec `./install_all.sh --codexion-tester-only` ou `CODEXION_TESTER=/chemin/vers/run_all_tests.sh`. `./setup.sh --check` effectue un inventaire en lecture seule ; `./install_all.sh --dry-run` prévisualise les changements de paquets et d'environnements sur Debian/Ubuntu.
 
 Les commandes de test propres à chaque projet restent également disponibles :
 

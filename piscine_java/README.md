@@ -32,6 +32,25 @@ python3 tests/run_tests.py
 cd java/Module08/ex01/Service && mvn clean test
 ```
 
+## FWA Cinema — Java Servlet API project
+
+`fwa_cinema/` contains independent Maven WARs for FWA Cinema exercises ex00, ex01 and
+ex02. The final ex02 build includes servlet registration/sign-in, BCrypt, the Spring
+Java-config context exposed by a `ServletContextListener`, JdbcTemplate repositories,
+authorization/CSRF filters, a JSTL profile with login history, and private disk-backed
+PNG/JPEG uploads. Source provenance and the subject's email-field inconsistency are
+recorded in [`SOURCES.md`](SOURCES.md); there are no explicit bonus tasks in the selected
+12-page FWA2 PDF. Security hardening here is supplemental, not a claim of rubric bonus.
+
+```sh
+cd fwa_cinema && mvn clean verify
+# Or build only the final version:
+cd fwa_cinema/ex02/Cinema && mvn clean verify
+```
+
+A JDK 8+ and Maven are required to execute these tests. They have not been run in this
+shell because `java`, `javac`, and `mvn` are absent; see [`TEST_REVIEW.md`](TEST_REVIEW.md).
+
 ## Quarkus extension — separate community track
 
 `quarkus/` follows the Q00–Q07 exercises from the separate community-authored

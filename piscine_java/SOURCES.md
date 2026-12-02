@@ -43,6 +43,29 @@ PDF ne contient de section/exercice explicitement intitulé « Bonus ».
 - `Module08/en.subject (1).pdf` — `a4b2cf7ea9902e23fad7d250e6bd5607d795ef3dc1ce8e85a8736860ffae53f9`
 - `Module09/en.subject.pdf` — `6e469a7e2464554f1288233fede90511a0110381abe9124cb6d5f79f54cd2226`
 
+## FWA Cinema — sujet de travail sélectionné
+
+À la demande de l’utilisateur, la référence de travail est le fichier [`FWA2.pdf`](https://github.com/TheoM-e/All-42-subject/blob/main/pdf/Fo..%20-%3E%20Get../FWA2.pdf) du dépôt communautaire [`TheoM-e/All-42-subject`](https://github.com/TheoM-e/All-42-subject), commit [`e1624806e114c36deb4e072d029eb00a25ecdb2e`](https://github.com/TheoM-e/All-42-subject/commit/e1624806e114c36deb4e072d029eb00a25ecdb2e). La copie locale de travail reste exclue de Git sous `piscine_java/research/`.
+
+- FWA2 : 12 pages, PDF SHA-256 `7b3a8b7d205476de941d51ed9be46ffcbd6c3f661b4a1f34833dbdb146d400c4`, Git blob `97fb571c7810a847a91cde0d3863033db6524052`.
+- `FWA1.pdf` a le même Git blob SHA que `FWA2.pdf` : ce sont des copies binaires identiques.
+- Le fichier frère `FWA.pdf` correspond à la copie de secours déjà examinée, explicitement marquée « Version: 1 »; son PDF a une date de création plus récente (23 mai 2022) que FWA2 (13 février 2021). Les exigences extraites sont sémantiquement les mêmes; la différence visible est le libellé Version 1 et des différences de composition/encodage.
+- FWA2 est retenu comme référence de travail parce que l’utilisateur a demandé le fichier portant le suffixe le plus élevé. La numérotation du miroir ne prouve toutefois pas la chronologie. Le dépôt est un miroir communautaire sans licence déclarée et son officialité, ses droits de redistribution et son actualité n’ont pas été indépendamment établis.
+- Le sujet couvre ex00–ex02, Java 1.8, WAR/Maven/Tomcat, JdbcTemplate, BCrypt, ServletContextListener, filtre d’authentification, profil JSP, historique des connexions et upload d’images. Aucune section bonus/extra-credit explicite n’apparaît dans le texte extrait.
+- Incohérence à traiter explicitement : la liste des champs d’inscription omet l’e-mail alors que l’authentification et le profil l’exigent.
+
+Aucune suite officielle ou suite d’évaluation FWA fiable n’a été trouvée. Un candidat
+communautaire est épinglé pour comparaison : [`somethingthaticantdecide/FWA` au commit
+`17c7b8a04aa378967482d3f2dfd15ecd3a2e6fb8`](https://github.com/somethingthaticantdecide/FWA/tree/17c7b8a04aa378967482d3f2dfd15ecd3a2e6fb8).
+Il contient six tests JUnit 4/Mockito dans `SignInServletTest` et `SignUpServletTest`,
+centrés sur les servlets de connexion/inscription; ce n’est ni un testeur officiel ni un
+oracle complet (pas de couverture adéquate du filtre, du JSP, de la base ou des uploads).
+Le script `piscine_java/fwa_cinema/tests/run_community_tests.sh` le clone à ce commit dans
+un dossier temporaire et lance `mvn clean test`. Le runner global l’exécute sous
+l’identifiant `fwa_community`; `fwa_cinema` lance nos trois projets. La validation du
+projet doit aussi reposer sur nos tests conçus pour les exigences du sujet, avec toute
+limite d’exécution signalée.
+
 ## Extension Quarkus retenue
 
 À la demande de l’utilisateur, le périmètre ajoute les modules **Q00–Q07** du dépôt

@@ -54,7 +54,7 @@ KNOWN_IDS=(
 	ft_services ft_irc webserv django_pool exam_rank02 exam_rank_03 exam_rank_04
 	cub3d netpratice miniRT cpp_modules ft_containers exam_rank_05 exam_rank_06
 	ft_transcendence pacman agent_smith rag call_me_maybe the_answer_protocol
-	piscine_java quarkus-q00 quarkus-q01 quarkus-q02 quarkus-q03 quarkus-q04
+	piscine_java fwa_cinema fwa_community quarkus-q00 quarkus-q01 quarkus-q02 quarkus-q03 quarkus-q04
 )
 
 PASS_COUNT=0
@@ -86,7 +86,7 @@ error() { printf '%b[run_all_test] ERROR:%b %s\n' "$C_ERR" "$C_RESET" "$*" >&2; 
 
 usage() {
 	cat <<'USAGE'
-Usage: ./run_all_test.sh [options]
+Usage: ./run_all_test.sh [options]  (alias: ./test_all.sh [options])
 
 Lance séquentiellement les suites de tests connues du dépôt. Par défaut, aucun
 paquet n'est installé et aucun service n'est démarré. Les options --with-vm et
@@ -108,8 +108,8 @@ Options:
   --with-vm             Ajouter les tests Born2BeRoot en VM émulée (longs)
   --with-quarkus        Ajouter les tests Maven Q00 à Q04 (Q02/Q04 demandent
                         un runtime de conteneurs opérationnel)
-  --with-external       Activer les suites externes (actives par défaut)
-  --no-external         Désactiver temporairement le checker Python et Codexion
+  --with-external       Activer les suites externes (actives par défaut), dont FWA communautaire
+  --no-external         Désactiver le checker Python, les tests FWA communautaires et Codexion
   --dry-run             Afficher le plan sans lancer les tests ni toucher au cache
   --verbose             Afficher la sortie complète de chaque projet (force la relance)
   --rerun-all           Relancer même les suites déjà validées proprement en cache
@@ -124,6 +124,7 @@ Exemples:
   ./run_all_test.sh --skip ft_printf,push_swap
   ./run_all_test.sh --skip ft_services --enable ft_services
   ./run_all_test.sh --with-vm --with-quarkus --dry-run
+  ./test_all.sh --only fwa_cinema,fwa_community --rerun-all
 
 Les tests sont toujours séquentiels. Pendant une exécution réelle, une progression
 globale en pourcentage indique les suites terminées; Django Pool affiche aussi
@@ -131,14 +132,21 @@ l'avancement de chacun de ses checkers d00 à d08. Les scripts de projet peuvent
 créer leurs binaires et fichiers de test ignorés par Git; aucun `clean` général n'est lancé.
 Les tests Born2BeRoot en VM et Maven/Dev Services restent optionnels. Le checker
 Piscine Python 00–08 est embarqué et actif par défaut; PISCINE_PYTHON_TESTER peut
-le remplacer. Le testeur externe Codexion s'exécute si CODEXION_TESTER est défini.
-Utiliser --no-external pour désactiver les deux suites. Les suites non disponibles
-sont signalées comme SKIP, pas comme PASS.
-Une suite réussie sans avertissement, erreur ni skip est mémorisée dans le
+le remplacer. Les suites FWA locales (`fwa_cinema`) et communautaires
+(`fwa_community`) sont aussi actives par défaut quand Java/Maven sont disponibles.
+La suite communautaire clone temporairement `somethingthaticantdecide/FWA` au commit
+17c7b8a04aa378967482d3f2dfd15ecd3a2e6fb8; elle n'est ni officielle ni une suite de tests
+de notre code. Le testeur externe Codexion s'exécute si CODEXION_TESTER est défini.
+Utiliser --no-external pour désactiver le checker Python, FWA communautaire et Codexion.
+Les suites non disponibles sont signalées comme SKIP, pas comme PASS.
+Une suite réussie sans avertissement, erreur ni skip de test est mémorisée dans le
 cache JSON (~/.cache/my_42_cursus/run_all_test.json, ou
 $XDG_CACHE_HOME/my_42_cursus/run_all_test.json), hors du dépôt: il survit à
-`git pull`. Les mises à jour du runner n'invalident pas les autres suites; une
-suite n'est relancée que si ses propres fichiers ou sa commande changent.
+`git pull`. Les deux diagnostics informatifs « skipped from being wired in via Service
+Loaders » de `fwa_community` sont explicitement ignorés par le vérificateur; les autres
+avertissements, erreurs et skips réels continuent à interdire le cache. Les mises à jour
+du runner n'invalident pas les autres suites; une suite n'est relancée que si ses propres
+fichiers ou sa commande changent.
 Utiliser --rerun-all pour forcer une nouvelle exécution.
 USAGE
 }
@@ -238,6 +246,8 @@ while (($#)); do
 					born2beroot-vm) printf '  %-25s %s\n' "$id" '[optionnel: --with-vm]' ;;
 					codexion) printf '  %-25s %s\n' "$id" '[actif par défaut: CODEXION_TESTER requis]' ;;
 					piscine_python_reference) printf '  %-25s %s\n' "$id" '[checker embarqué; override facultatif]' ;;
+					fwa_cinema) printf '  %-25s %s\n' "$id" '[tests locaux ex00–ex02; JDK + Maven]' ;;
+					fwa_community) printf '  %-25s %s\n' "$id" '[tests externes épinglés; réseau + JDK + Maven]' ;;
 					quarkus-*) printf '  %-25s %s\n' "$id" '[optionnel: --with-quarkus]' ;;
 					*) printf '  %s\n' "$id" ;;
 				esac
@@ -523,13 +533,14 @@ PY
 }
 
 cache_log_is_clean() {
-	local log_file="$1"
-	python3 - "$log_file" <<'PY'
+	local log_file="$1" suite_id="$2"
+	python3 - "$log_file" "$suite_id" <<'PY'
 import re
 import sys
 from pathlib import Path
 
 text = Path(sys.argv[1]).read_text(encoding='utf-8', errors='replace')
+suite_id = sys.argv[2]
 text = re.sub(r'\x1b\[[0-?]*[ -/]*[@-~]', '', text)
 severity_line = re.compile(
     r'^\s*\[(?:warn(?:ing)?|error|fatal)\]\s*'
@@ -580,8 +591,26 @@ positive_count = re.compile(
     re.IGNORECASE,
 )
 passing_assertion = re.compile(r'^\s*\[PASS\](?:\s|$)', re.IGNORECASE)
+fwa_service_loader_note = re.compile(
+    r'\bskipped from being wired in via Service Loaders\b', re.IGNORECASE,
+)
+test_summary_or_skip_count = re.compile(
+    r'\btests?\s+run\s*:\s*\d+'
+    r'|\b(?:tests?|checks?)\s+(?:skipped|ignored)\s*[:=]\s*[1-9]\d*',
+    re.IGNORECASE,
+)
 rejected = []
 for line_number, line in enumerate(text.splitlines(), start=1):
+    # The pinned community project emits these two informational ServiceLoader
+    # notes; they are not skipped JUnit tests. Keep this exception scoped to
+    # that suite and never ignore a warning/error or a test-result/count line.
+    if (
+        suite_id == 'fwa_community'
+        and fwa_service_loader_note.search(line)
+        and not severity_line.search(line)
+        and not test_summary_or_skip_count.search(line)
+    ):
+        continue
     is_passing_assertion = passing_assertion.match(line) is not None
     has_zero_skip = zero_skip.search(line) is not None
     has_nonzero_skip = positive_skip.search(line) is not None or (
@@ -954,7 +983,7 @@ run_suite() {
 		PASS_COUNT=$((PASS_COUNT + 1))
 		printf '%bPASS%b %s (%ss) — log: %s\n' "$C_OK" "$C_RESET" "$id" "$elapsed" "$log_file"
 		if [[ -n "$fingerprint" ]]; then
-			if ! cache_log_is_clean "$log_file"; then
+			if ! cache_log_is_clean "$log_file" "$id"; then
 				info "$id — réussite non mise en cache: avertissement, erreur, échec ou skip détecté."
 			elif ! post_fingerprint="$(suite_fingerprint "$id" "$cwd" "$@" 2>/dev/null)"; then
 				warn "$id — empreinte finale impossible; résultat non mis en cache."
@@ -1223,6 +1252,42 @@ main() {
 	fi
 	run_suite piscine_java 'Piscine Java (suite standard)' "$ROOT_DIR/piscine_java" \
 		python3 tests/run_tests.py
+
+	if ((DRY_RUN)); then
+		run_suite fwa_cinema 'FWA Cinema (tests locaux ex00–ex02)' \
+			"$ROOT_DIR/piscine_java/fwa_cinema" \
+			env LC_ALL=C.UTF-8 mvn -B clean verify
+	elif ! command -v java >/dev/null 2>&1 || ! command -v javac >/dev/null 2>&1 \
+		|| ! command -v mvn >/dev/null 2>&1; then
+		skip_suite fwa_cinema 'FWA Cinema (tests locaux ex00–ex02)' \
+			'JDK (java + javac) et Maven sont requis.'
+	else
+		run_suite fwa_cinema 'FWA Cinema (tests locaux ex00–ex02)' \
+			"$ROOT_DIR/piscine_java/fwa_cinema" \
+			env LC_ALL=C.UTF-8 mvn -B clean verify
+	fi
+
+	if ((WITH_EXTERNAL)); then
+		if ((DRY_RUN)); then
+			run_suite fwa_community 'FWA Cinema (tests communautaires épinglés)' \
+				"$ROOT_DIR/piscine_java/fwa_cinema" \
+				env LC_ALL=C.UTF-8 bash tests/run_community_tests.sh
+		elif ! command -v git >/dev/null 2>&1; then
+			skip_suite fwa_community 'FWA Cinema (tests communautaires épinglés)' \
+				'git est requis pour cloner la référence.'
+		elif ! command -v java >/dev/null 2>&1 || ! command -v javac >/dev/null 2>&1 \
+			|| ! command -v mvn >/dev/null 2>&1; then
+			skip_suite fwa_community 'FWA Cinema (tests communautaires épinglés)' \
+				'JDK (java + javac) et Maven sont requis.'
+		else
+			run_suite fwa_community 'FWA Cinema (tests communautaires épinglés)' \
+				"$ROOT_DIR/piscine_java/fwa_cinema" \
+				env LC_ALL=C.UTF-8 bash tests/run_community_tests.sh
+		fi
+	else
+		skip_suite fwa_community 'FWA Cinema (tests communautaires épinglés)' \
+			'option désactivée avec --no-external.'
+	fi
 
 	if ((WITH_QUARKUS)); then
 		if ! command -v mvn >/dev/null 2>&1; then
