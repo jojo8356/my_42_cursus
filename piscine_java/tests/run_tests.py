@@ -43,8 +43,11 @@ class JavaCourseTests(unittest.TestCase):
         sources = sorted(source_dir.rglob("*.java"))
         self.assertTrue(sources, f"No Java sources in {source_dir}")
         command = [self.javac, "-encoding", "UTF-8", "-Xlint:all", "-d", str(output)]
-        command.extend(str(source) for source in sources)
-        result = subprocess.run(command, text=True, capture_output=True, timeout=60)
+        # Relative source arguments avoid passing a possibly non-ASCII checkout
+        # path to javac when the parent runner forces LC_ALL=C.
+        command.extend(source.relative_to(ROOT).as_posix() for source in sources)
+        result = subprocess.run(command, text=True, capture_output=True, cwd=ROOT,
+                                timeout=60)
         self.assertEqual(result.returncode, 0,
                          f"javac failed for {module}/{exercise}:\n{result.stderr}")
         self.builds[key] = output
@@ -68,8 +71,9 @@ class JavaCourseTests(unittest.TestCase):
         classes = self.compile(module, exercise)
         source = PROBES / probe_name
         result = subprocess.run([self.javac, "-encoding", "UTF-8", "-Xlint:all",
-                                 "-cp", str(classes), "-d", str(classes), str(source)],
-                                text=True, capture_output=True, timeout=60)
+                                 "-cp", str(classes), "-d", str(classes),
+                                 source.relative_to(ROOT).as_posix()],
+                                text=True, capture_output=True, cwd=ROOT, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
         run = subprocess.run([self.java, "-cp", str(classes),
                               Path(probe_name).stem], text=True,
@@ -257,15 +261,16 @@ class JavaCourseTests(unittest.TestCase):
     def test_module04_ex00_bmp_render_dimensions_and_input_validation(self) -> None:
         image = (JAVA_ROOT / "Module04" / "ex01" / "ImagesToChar"
                  / "src" / "resources" / "image.bmp")
+        image_arg = image.relative_to(ROOT).as_posix()
         result = self.run_class("Module04", "ex00", "fr._42.printer.app.Main",
-                                ".", "0", str(image))
+                                ".", "0", image_arg, cwd=ROOT)
         self.assertEqual(result.returncode, 0, result.stderr)
         rows = result.stdout.splitlines()
         self.assertEqual(len(rows), 16)
         self.assertTrue(all(len(row) == 16 for row in rows))
         self.assertTrue(set("".join(rows)).issubset({".", "0"}))
         invalid = self.run_class("Module04", "ex00", "fr._42.printer.app.Main",
-                                 ".", "0", str(image) + ".missing")
+                                 ".", "0", image_arg + ".missing", cwd=ROOT)
         self.assertNotEqual(invalid.returncode, 0)
         self.assertIn("Cannot render image", invalid.stderr)
 
