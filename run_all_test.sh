@@ -20,8 +20,13 @@ ROOT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 CALLER_DIR="$PWD"
 CODEXION_TESTER="${CODEXION_TESTER:-}"
 CODEXION_TESTER_CONFIG_FILE="${XDG_CONFIG_HOME:-${HOME:-$ROOT_DIR}/.config}/my_42_cursus/codexion_tester"
+CODEXION_TESTER_DATA_HOME="${XDG_DATA_HOME:-${HOME:-$ROOT_DIR}/.local/share}"
+CODEXION_TESTER_DEFAULT="$CODEXION_TESTER_DATA_HOME/my_42_cursus/testers/Testeur-Codexion/run_all_tests.sh"
 if [[ -z "$CODEXION_TESTER" && -r "$CODEXION_TESTER_CONFIG_FILE" ]]; then
 	IFS= read -r CODEXION_TESTER < "$CODEXION_TESTER_CONFIG_FILE" || CODEXION_TESTER=''
+fi
+if [[ -z "$CODEXION_TESTER" && -r "$CODEXION_TESTER_DEFAULT" ]]; then
+	CODEXION_TESTER="$CODEXION_TESTER_DEFAULT"
 fi
 CACHE_VERSION=1
 # Keep this outside the checkout so `git pull` cannot replace the cache.
@@ -1185,7 +1190,7 @@ main() {
 			codexion_external
 		else
 			skip_suite codexion 'Codexion (testeur externe)' \
-				'CODEXION_TESTER absent; définir cette variable pour exécuter le testeur externe.'
+				'CODEXION_TESTER absent; lancer ./install_all.sh --codexion-tester-only ou définir cette variable.'
 		fi
 	else
 		skip_suite codexion 'Codexion (testeur externe)' 'option désactivée avec --no-external.'

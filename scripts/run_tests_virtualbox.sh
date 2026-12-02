@@ -67,6 +67,16 @@ LOCK_DIR="$VM_STATE_ROOT/.run.lock"
 REMOTE_ROOT="/home/$VM_USER/my_42_cursus"
 REMOTE_VENV_STORE="/home/$VM_USER/.my42-test-venvs"
 REMOTE_EXTERNAL_DIR="/home/$VM_USER/.my42-external-testers"
+CODEXION_TESTER="${CODEXION_TESTER:-}"
+CODEXION_TESTER_CONFIG_FILE="${XDG_CONFIG_HOME:-${HOME:-$ROOT_DIR}/.config}/my_42_cursus/codexion_tester"
+CODEXION_TESTER_DATA_HOME="${XDG_DATA_HOME:-${HOME:-$ROOT_DIR}/.local/share}"
+CODEXION_TESTER_DEFAULT="$CODEXION_TESTER_DATA_HOME/my_42_cursus/testers/Testeur-Codexion/run_all_tests.sh"
+if [[ -z "$CODEXION_TESTER" && -r "$CODEXION_TESTER_CONFIG_FILE" ]]; then
+	IFS= read -r CODEXION_TESTER < "$CODEXION_TESTER_CONFIG_FILE" || CODEXION_TESTER=''
+fi
+if [[ -z "$CODEXION_TESTER" && -r "$CODEXION_TESTER_DEFAULT" ]]; then
+	CODEXION_TESTER="$CODEXION_TESTER_DEFAULT"
+fi
 CALLER_DIR="$PWD"
 EXTERNAL_STAGING_DIR=""
 CODEXION_TESTER_STAGED=0
@@ -160,7 +170,7 @@ Environment overrides:
   MY42_TEST_QEMU_BIN        Override the QEMU system-emulator executable
   MY42_TEST_QEMU_IMG        Override the qemu-img executable
   MY42_TEST_VBOX_PRESEED_TEMPLATE  Override VirtualBox's Debian preseed template
-  CODEXION_TESTER           Optional host path to the Codexion external checker
+  CODEXION_TESTER           Optional host path; otherwise reads install_all.sh config
   PISCINE_PYTHON_TESTER     Optional checker.py or directory override (bundled copy is the default)
 
 The Piscine Python reference checker is bundled in the checkout. Configured
@@ -625,7 +635,7 @@ prepare_external_testers() {
 			warn 'CODEXION_TESTER is not a readable file; Codexion external tests will be reported as skipped.'
 		fi
 	else
-		warn 'CODEXION_TESTER is unset; Codexion external tests will be reported as skipped.'
+		warn "CODEXION_TESTER is unset and no installed checker was found; run ./install_all.sh --codexion-tester-only before starting the VM."
 	fi
 
 	if [[ -n "${PISCINE_PYTHON_TESTER:-}" ]]; then
@@ -2162,6 +2172,14 @@ remove_managed_vm() {
 
 print_dry_run() {
 	local backend_plan rerun_flag='' refresh_python_flag=''
+	local codexion_plan='not configured (run ./install_all.sh --codexion-tester-only)'
+	if [[ -n "$CODEXION_TESTER" ]]; then
+		if [[ -f "$CODEXION_TESTER" && -r "$CODEXION_TESTER" ]]; then
+			codexion_plan="configured: $CODEXION_TESTER"
+		else
+			codexion_plan="configured path is not readable: $CODEXION_TESTER"
+		fi
+	fi
 	if ((RERUN_ALL)); then rerun_flag=' --rerun-all'; fi
 	if [[ "${INSTALL_ALL_REFRESH_PYTHON:-0}" == 1 ]]; then refresh_python_flag=' --refresh-python'; fi
 	if [[ "$VM_BACKEND" == qemu ]]; then
@@ -2182,7 +2200,7 @@ print_dry_run() {
   Test command:      run_all_test.sh --with-vm --with-quarkus --with-external --strict-skips$rerun_flag
   Host test cache:   $HOST_RUN_CACHE_FILE
   Guest test cache:  $REMOTE_RUN_CACHE_FILE (restored immediately after SSH starts)
-  External checks:   Bundled Piscine Python reference checker; optional CODEXION_TESTER and PISCINE_PYTHON_TESTER override
+  External checks:   Bundled Piscine Python checker; Codexion $codexion_plan
   Debian ISO cache:  $CACHE_DIR
   Results/logs:      $RESULTS_DIR
   Suite logs:        downloaded to <run>/suite-logs.tar.gz; temporary guest logs removed after copy
