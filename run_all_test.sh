@@ -840,6 +840,15 @@ run_suite() {
 			"$@"
 		) 2>&1 | tee "$log_file" | grep --line-buffered '^PISCINE42_PROGRESS:'
 		rc=${PIPESTATUS[0]}
+	elif [[ "$id" == "ft_transcendence" ]]; then
+		# Relay periodic Django test progress while retaining the complete suite log.
+		(
+			cd -- "$cwd" || exit 125
+			reset_test_environment
+			[[ ! -x .venv/bin/python ]] || PATH="$PWD/.venv/bin:$PATH"
+			"$@"
+		) 2>&1 | tee "$log_file" | grep --line-buffered '^FTTRANSCENDENCE_PROGRESS:'
+		rc=${PIPESTATUS[0]}
 	elif [[ "$id" == "django_pool" ]]; then
 		# Show d00–d08 checker progress while retaining every checker line in the suite log.
 		(
