@@ -15,6 +15,16 @@ ROOT = Path(__file__).resolve().parents[1]
 JAVA_ROOT = ROOT / "java"
 PROBES = ROOT / "tests" / "java"
 
+# run_all_test.sh uses LC_ALL=C for reproducibility, but the JVM uses its
+# native locale to decode the current directory. Use UTF-8 for javac/java so
+# checkouts under paths such as "Téléchargements" remain addressable.
+JAVA_ENV = os.environ.copy()
+JAVA_ENV["LC_ALL"] = "C.UTF-8"
+
+
+def run_jvm(command, **kwargs):
+    return subprocess.run(command, env=JAVA_ENV, **kwargs)
+
 
 class JavaCourseTests(unittest.TestCase):
     @classmethod
@@ -46,8 +56,8 @@ class JavaCourseTests(unittest.TestCase):
         # Relative source arguments avoid passing a possibly non-ASCII checkout
         # path to javac when the parent runner forces LC_ALL=C.
         command.extend(source.relative_to(ROOT).as_posix() for source in sources)
-        result = subprocess.run(command, text=True, capture_output=True, cwd=ROOT,
-                                timeout=60)
+        result = run_jvm(command, text=True, capture_output=True, cwd=ROOT,
+                          timeout=60)
         self.assertEqual(result.returncode, 0,
                          f"javac failed for {module}/{exercise}:\n{result.stderr}")
         self.builds[key] = output
@@ -57,9 +67,9 @@ class JavaCourseTests(unittest.TestCase):
                   stdin: str = "", cwd: Path | None = None,
                   timeout: int = 20) -> subprocess.CompletedProcess[str]:
         classes = self.compile(module, exercise)
-        return subprocess.run([self.java, "-cp", str(classes), class_name, *args],
-                              input=stdin, text=True, capture_output=True,
-                              cwd=cwd, timeout=timeout)
+        return run_jvm([self.java, "-cp", str(classes), class_name, *args],
+                       input=stdin, text=True, capture_output=True,
+                       cwd=cwd, timeout=timeout)
 
     def run_program(self, module: str, exercise: str, *args: str,
                     stdin: str = "", cwd: Path | None = None,
@@ -70,14 +80,13 @@ class JavaCourseTests(unittest.TestCase):
     def run_probe(self, module: str, exercise: str, probe_name: str) -> str:
         classes = self.compile(module, exercise)
         source = PROBES / probe_name
-        result = subprocess.run([self.javac, "-encoding", "UTF-8", "-Xlint:all",
-                                 "-cp", str(classes), "-d", str(classes),
-                                 source.relative_to(ROOT).as_posix()],
-                                text=True, capture_output=True, cwd=ROOT, timeout=60)
+        result = run_jvm([self.javac, "-encoding", "UTF-8", "-Xlint:all",
+                          "-cp", str(classes), "-d", str(classes),
+                          source.relative_to(ROOT).as_posix()],
+                         text=True, capture_output=True, cwd=ROOT, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
-        run = subprocess.run([self.java, "-cp", str(classes),
-                              Path(probe_name).stem], text=True,
-                             capture_output=True, timeout=20)
+        run = run_jvm([self.java, "-cp", str(classes), Path(probe_name).stem],
+                      text=True, capture_output=True, timeout=20)
         self.assertEqual(run.returncode, 0, run.stderr)
         return run.stdout.strip()
 
@@ -165,9 +174,9 @@ class JavaCourseTests(unittest.TestCase):
         png.write_bytes(bytes.fromhex("89 50 4E 47 0D 0A 1A 0A") + b"payload")
         unknown = work / "unknown.bin"
         unknown.write_bytes(b"no known magic")
-        result = subprocess.run([self.java, "-cp", str(build), "Program"],
-                                input=f"{png}\n{unknown}\n42\n", text=True,
-                                capture_output=True, cwd=work, timeout=20)
+        result = run_jvm([self.java, "-cp", str(build), "Program"],
+                         input=f"{png}\n{unknown}\n42\n", text=True,
+                         capture_output=True, cwd=work, timeout=20)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout, "PROCESSED\nUNDEFINED\n")
         self.assertEqual((work / "result.txt").read_text(), "PNG\n")
@@ -179,9 +188,9 @@ class JavaCourseTests(unittest.TestCase):
         first, second = work / "a.txt", work / "b.txt"
         first.write_text("aaa bba bba a ccc", encoding="utf-8")
         second.write_text("bba a a a bb xxx", encoding="utf-8")
-        result = subprocess.run([self.java, "-cp", str(build), "Program",
-                                 str(first), str(second)], text=True,
-                                capture_output=True, cwd=work, timeout=20)
+        result = run_jvm([self.java, "-cp", str(build), "Program",
+                          str(first), str(second)], text=True,
+                         capture_output=True, cwd=work, timeout=20)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout, "Similarity = 0.55\n")
         self.assertEqual((work / "dictionary.txt").read_text().splitlines(),
@@ -193,11 +202,11 @@ class JavaCourseTests(unittest.TestCase):
         (work / "folder1").mkdir(parents=True)
         (work / "folder2").mkdir()
         (work / "folder1" / "a.txt").write_text("abc", encoding="utf-8")
-        result = subprocess.run([self.java, "-cp", str(build), "Program",
-                                 f"--current-folder={work}"],
-                                input="ls\ncd folder1\nmv a.txt renamed.txt\n"
-                                      "mv renamed.txt ../folder2\ncd ../folder2\nls\nexit\n",
-                                text=True, capture_output=True, timeout=20)
+        result = run_jvm([self.java, "-cp", str(build), "Program",
+                          f"--current-folder={work}"],
+                         input="ls\ncd folder1\nmv a.txt renamed.txt\n"
+                               "mv renamed.txt ../folder2\ncd ../folder2\nls\nexit\n",
+                         text=True, capture_output=True, timeout=20)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue((work / "folder2" / "renamed.txt").exists())
         self.assertIn("renamed.txt 1 KB", result.stdout)
@@ -247,9 +256,9 @@ class JavaCourseTests(unittest.TestCase):
         (work / "files_urls.txt").write_text(
             "\n".join(source.as_uri() for source in sources) + "\n", encoding="utf-8")
         build = self.compile("Module03", "ex03")
-        result = subprocess.run([self.java, "-cp", str(build), "Program",
-                                 "--threadsCount=3"], text=True,
-                                capture_output=True, cwd=work, timeout=30)
+        result = run_jvm([self.java, "-cp", str(build), "Program",
+                          "--threadsCount=3"], text=True,
+                         capture_output=True, cwd=work, timeout=30)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.count("start download file number"), 6)
         self.assertEqual(result.stdout.count("finish download file number"), 6)
