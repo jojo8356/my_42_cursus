@@ -44,7 +44,7 @@ class ReactivePoolResourceTest {
         given().when().delete("/pools/{id}", id).then().statusCode(404);
         given().when().get("/stats").then().statusCode(200)
                 .body("total", greaterThanOrEqualTo(3))
-                .body("averageCapacity", greaterThanOrEqualTo(0.0d));
+                .body("averageCapacity", greaterThanOrEqualTo(0.0f));
     }
 
     @Test
