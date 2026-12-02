@@ -41,8 +41,13 @@ public class PoolRepository {
         if (parameters.isEmpty()) {
             return client.query(sql.toString()).execute().map(PoolRepository::toList);
         }
+        // Mutiny's Tuple.of(Object) overload would bind the whole Object[] as one value.
+        Tuple tuple = Tuple.tuple();
+        for (Object parameter : parameters) {
+            tuple.addValue(parameter);
+        }
         return client.preparedQuery(sql.toString())
-                .execute(Tuple.of(parameters.toArray()))
+                .execute(tuple)
                 .map(PoolRepository::toList);
     }
 
