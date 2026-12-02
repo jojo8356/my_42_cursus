@@ -11,6 +11,9 @@ obj/
 objs/
 build/
 
+# Maven build outputs
+**/target/
+
 # Static & shared libraries
 *.a
 *.so

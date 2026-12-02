@@ -37,3 +37,29 @@ La suite de ce dépôt ajoute donc des tests de frontières, cas d’erreur, eff
 rechargement après écriture, isolation entre cas et scénarios d’intégration reproductibles.
 Le rapport indiquera séparément ce qui a réellement été exécuté et ce qui nécessite un
 JDK/Maven/PostgreSQL/Docker absent de l’environnement.
+
+## FWA Cinema ex00–ex02
+
+`fwa_cinema/` contient des tests JUnit 5 sur H2 pour l’inscription, la normalisation de
+l’e-mail, l’unicité, BCrypt, l’authentification, l’initialisation Spring/SQL, les filtres
+d’autorisation et CSRF, l’historique par IP, la validation réelle des PNG/JPEG, la
+limite de taille, l’unicité des noms, l’isolation par propriétaire, le rejet de chemins
+et le nettoyage d’un fichier si l’écriture DB échoue. Ils ciblent les contrats décrits
+dans le PDF retenu; aucune suite d’évaluation FWA officielle n’a été trouvée.
+
+Le candidat communautaire [`somethingthaticantdecide/FWA` au commit
+`17c7b8a04aa378967482d3f2dfd15ecd3a2e6fb8`](https://github.com/somethingthaticantdecide/FWA/tree/17c7b8a04aa378967482d3f2dfd15ecd3a2e6fb8)
+contient six tests JUnit 4/Mockito répartis entre `SignInServletTest` et
+`SignUpServletTest`. Ils portent surtout sur ces deux servlets; ils ne couvrent pas
+suffisamment les filtres, JSP, persistance ou uploads et ne constituent pas un oracle
+officiel. Le script `fwa_cinema/tests/run_community_tests.sh` clone cette révision précise
+dans un répertoire temporaire puis lance `mvn clean test`.
+
+Ces nouveaux tests sont écrits mais pas encore exécutés : l’environnement courant ne
+contient ni JDK (`java`/`javac`) ni Maven. Pour les lancer :
+
+```sh
+cd piscine_java/fwa_cinema && mvn clean verify
+```
+
+Ils ne sont donc pas présentés comme passants tant que cette commande n’a pas été exécutée.
