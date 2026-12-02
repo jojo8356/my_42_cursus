@@ -16,6 +16,11 @@ django.setup()
 from django.test.utils import get_runner  # noqa: E402
 from django.conf import settings  # noqa: E402
 
+# Django's test runner turns DEBUG off by default, but this suite doesn't run
+# collectstatic. Keep WhiteNoise in development lookup mode so its missing
+# STATIC_ROOT isn't reported as a warning on the first client request.
+settings.WHITENOISE_AUTOREFRESH = True
+
 
 def main():
     print("=" * 60)
