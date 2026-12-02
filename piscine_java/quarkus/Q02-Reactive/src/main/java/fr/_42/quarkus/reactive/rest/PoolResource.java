@@ -20,7 +20,6 @@ import java.util.List;
 
 @Path("/pools")
 @Produces(MediaType.APPLICATION_JSON)
-@Consumes(MediaType.APPLICATION_JSON)
 public class PoolResource {
     @Inject
     PoolService service;
@@ -39,6 +38,7 @@ public class PoolResource {
     }
 
     @POST
+    @Consumes(MediaType.APPLICATION_JSON)
     public Uni<Response> create(Pool pool) {
         return service.create(pool).onItem().transform(saved ->
                 Response.created(URI.create("/pools/" + saved.id)).entity(saved).build());
@@ -46,6 +46,7 @@ public class PoolResource {
 
     @PUT
     @Path("/{id}")
+    @Consumes(MediaType.APPLICATION_JSON)
     public Uni<Boolean> update(@PathParam("id") int id, Pool pool) {
         return service.update(id, pool);
     }
