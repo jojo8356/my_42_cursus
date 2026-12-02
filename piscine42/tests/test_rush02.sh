@@ -5,10 +5,29 @@ D="$ROOT/rush02/ex00"
 T="${TMPDIR:-/tmp}"
 PASS=0
 FAIL=0
+TOTAL_CHECKS=41 # 38 tcase checks, two stdin checks, and one Valgrind pass/skip slot.
+CHECKS_DONE=0
+
+progress_start()
+{
+	PROGRESS_NEXT=$((CHECKS_DONE + 1))
+	PROGRESS_PERCENT=$((CHECKS_DONE * 100 / TOTAL_CHECKS))
+	printf 'PISCINE42_PROGRESS: Rush02 [%d/%d] %s — démarrage (%d%% terminé)\n' \
+		"$PROGRESS_NEXT" "$TOTAL_CHECKS" "$1" "$PROGRESS_PERCENT"
+}
+
+progress_done()
+{
+	CHECKS_DONE=$((CHECKS_DONE + 1))
+	PROGRESS_PERCENT=$((CHECKS_DONE * 100 / TOTAL_CHECKS))
+	printf 'PISCINE42_PROGRESS: Rush02 [%d/%d] %s — terminé (%d%%)\n' \
+		"$CHECKS_DONE" "$TOTAL_CHECKS" "$1" "$PROGRESS_PERCENT"
+}
 
 echo "== Rush02 =="
+printf 'PISCINE42_PROGRESS: Rush02 — compilation avant %d contrôles (0%% terminé)\n' "$TOTAL_CHECKS"
 if (cd "$D" && make fclean >/dev/null && make >/dev/null 2>"$T/r02_cc.log"); then
-	:
+	printf 'PISCINE42_PROGRESS: Rush02 — compilation terminée; contrôles 0/%d (0%%)\n' "$TOTAL_CHECKS"
 else
 	echo "  ERREUR MAKE :"
 	cat "$T/r02_cc.log"
@@ -18,13 +37,15 @@ fi
 tcase()
 {
 	name="$1"; want="$2"; shift 2
-	got="$(cd "$D" && ./rush-02 "$@" 2>&1)"
+	progress_start "$name"
+	got="$(cd "$D" && ./rush-02 "$@" </dev/null 2>&1)"
 	if [ "$got" = "$want" ]; then
 		PASS=$((PASS + 1))
 	else
 		FAIL=$((FAIL + 1))
 		echo "  FAIL $name (obtenu: $got)"
 	fi
+	progress_done "$name"
 }
 
 # --- obligatoire ---
@@ -77,6 +98,7 @@ tcase "fr 1M" "un million" numbers_fr.dict 1000000
 tcase "fr 2M" "deux millions" numbers_fr.dict 2000000
 
 # --- bonus : lecture stdin avec "-" et sans argument ---
+progress_start "stdin avec '-'"
 got="$(cd "$D" && printf '42\n0\nbad\n999\n' | ./rush-02 -)"
 want="forty two
 zero
@@ -88,7 +110,9 @@ else
 	FAIL=$((FAIL + 1))
 	echo "  FAIL stdin - (obtenu: $got)"
 fi
+progress_done "stdin avec '-'"
 
+progress_start "stdin sans argument"
 got2="$(cd "$D" && printf '42\n1000000000000000000000000000000000000\n' | ./rush-02)"
 want2="forty two
 one undecillion"
@@ -98,13 +122,23 @@ else
 	FAIL=$((FAIL + 1))
 	echo "  FAIL stdin sans arg (obtenu: $got2)"
 fi
+progress_done "stdin sans argument"
 
 # --- fuites memoire ---
+progress_start "Valgrind"
 if command -v valgrind >/dev/null 2>&1; then
-	(cd "$D" && valgrind --error-exitcode=42 --leak-check=full ./rush-02 42 2>"$T/r02_vg.log" >/dev/null) \
-		|| { FAIL=$((FAIL + 1)); echo "  FAIL valgrind"; tail -5 "$T/r02_vg.log"; }
-	PASS=$((PASS + 1))
+	if (cd "$D" && valgrind --error-exitcode=42 --leak-check=full ./rush-02 42 \
+		2>"$T/r02_vg.log" >/dev/null); then
+		PASS=$((PASS + 1))
+	else
+		FAIL=$((FAIL + 1))
+		echo "  FAIL valgrind"
+		tail -5 "$T/r02_vg.log"
+	fi
+else
+	echo "  SKIP Valgrind indisponible : fuites memoire non verifiees"
 fi
+progress_done "Valgrind"
 
 echo "Rush02 : $PASS reussi(s), $FAIL echec(s)"
 [ "$FAIL" -eq 0 ]

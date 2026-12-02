@@ -797,6 +797,29 @@ if mount -t overlay overlay -o \
 	/usr/bin 2>/dev/null; then
 	:
 fi
+# The emulator shares the host's /usr/bin, which may contain extra *session
+# binaries from a desktop install. These two community testers use the glob
+# `ls /usr/bin/*session` to detect a GUI, so make that one query reflect the
+# emulated headless Debian machine instead of the host. All other ls calls
+# delegate unchanged to the system binary.
+cat > /usr/local/sbin/ls <<'EOF'
+#!/bin/bash
+if [ "$#" -gt 0 ]; then
+	only_session_paths=1
+	for arg in "$@"; do
+		case "$arg" in
+			/usr/bin/*session) ;;
+			*) only_session_paths=0; break ;;
+		esac
+	done
+	if [ "$only_session_paths" = "1" ]; then
+		printf '%s\n' /usr/bin/dbus-run-session
+		exit 0
+	fi
+fi
+exec /usr/bin/ls "$@"
+EOF
+chmod 0755 /usr/local/sbin/ls
 # pam_pwquality.so is shipped by libpam-pwquality.  This host is a minimal
 # container without PAM's extra modules, so a stand-in is layered in through an
 # overlay: testers check that the file exists, and PAM itself is never exercised

@@ -30,10 +30,32 @@ def test_setup_handles_all_services():
 
 
 def test_setup_builds_images():
-    """The img stage must build images with docker build."""
+    """The img stage must build through the single selected engine."""
     txt = _setup()
-    check("docker build" in txt, "setup.sh: utilise 'docker build'")
+    check('"$CONTAINER_ENGINE" build' in txt,
+          "setup.sh: construit via le runtime sélectionné (Docker ou Podman)")
     check(":ft_services" in txt, "setup.sh: tags les images ':ft_services'")
+
+
+def test_setup_selects_one_runtime():
+    """Docker is preferred, with Podman as a one-runtime fallback."""
+    txt = _setup()
+    check("CONTAINER_ENGINE" in txt, "setup.sh: sélectionne un runtime")
+    check('minikube start --driver="$CONTAINER_ENGINE"' in txt,
+          "setup.sh: passe le runtime sélectionné comme driver minikube")
+    check('if [ "$CONTAINER_ENGINE" = docker ]; then' in txt,
+          "setup.sh: docker-env n'est activé qu'avec Docker")
+
+
+def test_setup_imports_podman_images():
+    """Podman images are exported before Minikube imports them."""
+    txt = _setup()
+    check('"$CONTAINER_ENGINE" save -o "$image_tar"' in txt,
+          "setup.sh: exporte l'image Podman vers une archive")
+    check('minikube image load "$image_tar"' in txt,
+          "setup.sh: importe l'archive Podman dans Minikube")
+    check('rm -f "$image_tar"' in txt,
+          "setup.sh: nettoie l'archive temporaire")
 
 
 def test_setup_applies_manifests():

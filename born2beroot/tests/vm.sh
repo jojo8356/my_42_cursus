@@ -57,9 +57,16 @@ prepare_base() {
 		# unprivileged namespace root can rewrite them.
 		if command -v sudo >/dev/null 2>&1; then
 			sudo -n cat "/etc/$f" > "$base/etc/$f" 2>/dev/null || rm -f "$base/etc/$f"
-			sudo -n chown "$(id -u):$(id -g)" "$base/etc/$f" 2>/dev/null || true
-		fi
+		sudo -n chown "$(id -u):$(id -g)" "$base/etc/$f" 2>/dev/null || true
+	fi
 	done
+	# Some hosts do not allow passwordless sudo, so /etc/shadow may be
+	# unavailable when building a fresh base image. The emulator only needs a
+	# root shadow row for chage; use a locked placeholder rather than letting
+	# setup fail halfway through user provisioning.
+	if ! grep -q '^root:' "$base/etc/shadow" 2>/dev/null; then
+		printf 'root:!:0:0:99999:7:::\n' >> "$base/etc/shadow"
+	fi
 	chmod 600 "$base/etc/shadow" "$base/etc/gshadow" 2>/dev/null || true
 	chmod 440 "$base/etc/sudoers" 2>/dev/null || true
 	for d in pam.d security skel default sudoers.d; do
@@ -76,6 +83,16 @@ prepare_base() {
 			sudo -n cat /etc/sudoers > "$base/etc/sudoers" 2>/dev/null || rm -f "$base/etc/sudoers"
 			sudo -n chown "$(id -u):$(id -g)" "$base/etc/sudoers" 2>/dev/null || true
 		}
+	fi
+	# Like /etc/shadow, the host sudoers file may be unreadable without
+	# passwordless sudo. Provide a small valid Debian baseline for the emulator;
+	# setup/60-sudo.sh will then install and validate the project's policy.
+	if [ ! -s "$base/etc/sudoers" ]; then
+		cat > "$base/etc/sudoers" <<'EOF'
+Defaults env_reset
+root ALL=(ALL:ALL) ALL
+#includedir /etc/sudoers.d
+EOF
 	fi
 	[ -e /etc/sudo.conf ] && cp -L /etc/sudo.conf "$base/etc/sudo.conf" 2>/dev/null || true
 	# The PAM modules themselves are binaries: copy the whole directory so

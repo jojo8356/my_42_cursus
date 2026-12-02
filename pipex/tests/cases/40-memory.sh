@@ -1,11 +1,10 @@
 #!/usr/bin/env bash
 # Memory: "your program mustn't have memory leaks" (III.2).
 #
-# valgrind is used when it is installed; otherwise the suite falls back to
-# AddressSanitizer + LeakSanitizer, which detects the same leaks and also
-# catches out-of-bounds access. Both binaries (mandatory and bonus) are
-# rebuilt with the sanitizer so that the check cannot silently test the
-# optimised build, where a small leak can be optimised away.
+# AddressSanitizer + LeakSanitizer always check both binaries and catch
+# out-of-bounds access. When available, Valgrind adds a separate check for
+# still-reachable allocations on the execve error path. Both binaries are
+# rebuilt with sanitizers so the check does not silently test an old build.
 
 set -uo pipefail
 cd "$(dirname "$0")/../.." || exit 1
@@ -20,6 +19,13 @@ ko() { FAIL=$((FAIL + 1)); printf '  \033[31m[KO]\033[0m %s\n' "$1"; }
 CFLAGS="-Wall -Wextra -Werror -g -fsanitize=address,undefined"
 MAND="src/main.c src/pipex_error.c src/pipex_split.c src/pipex_path.c src/pipex_exec.c src/pipex_run.c"
 BONS="src/main_bonus.c src/pipex_error.c src/pipex_split.c src/pipex_path.c src/pipex_exec.c src/bonus/pipex_run_bonus.c src/bonus/pipex_child_bonus.c src/bonus/pipex_here_doc_bonus.c"
+
+if ! make -C libft >"$TMP/libft.log" 2>&1; then
+	ko "libft build failed"
+	sed -n '1,8p' "$TMP/libft.log"
+	printf '\n  \033[1;34mmemory\033[0m: %d passed, %d failed\n' "$PASS" "$FAIL"
+	exit 1
+fi
 
 echo "== 1. Sanitizer builds =="
 if cc $CFLAGS -I include $MAND libft/libft.a -o "$TMP/pipex_m" 2>"$TMP/err"; then ok
@@ -59,12 +65,18 @@ clean_run "empty stream"         "$TMP/pipex_m" "$TMP/in" "grep zzz" "wc -l" "$T
 clean_run "90 KB through a pipe" "$TMP/pipex_m" /etc/services cat "wc -c" "$TMP/o"
 
 echo "== 3. Mandatory part, error paths (where leaks hide) =="
+mkdir "$TMP/outdir"
+touch "$TMP/unreadable"
+chmod 000 "$TMP/unreadable"
 clean_run "missing infile"       "$TMP/pipex_m" "$TMP/nope" cat cat "$TMP/o"
-clean_run "unwritable outfile"   "$TMP/pipex_m" "$TMP/in" cat cat /nope/out
+clean_run "unreadable infile"    "$TMP/pipex_m" "$TMP/unreadable" cat cat "$TMP/o"
+clean_run "unwritable outfile"   "$TMP/pipex_m" "$TMP/in" cat cat "$TMP/outdir"
+clean_run "missing input + output" "$TMP/pipex_m" "$TMP/nope" cat cat "$TMP/outdir"
 clean_run "unknown cmd1"         "$TMP/pipex_m" "$TMP/in" "not-a-command" cat "$TMP/o"
 clean_run "unknown cmd2"         "$TMP/pipex_m" "$TMP/in" cat "not-a-command" "$TMP/o"
 clean_run "wrong arg count"      "$TMP/pipex_m" "$TMP/in" cat
-clean_run "empty command"        "$TMP/pipex_m" "$TMP/in" "" cat "$TMP/o"
+clean_run "empty first command"  "$TMP/pipex_m" "$TMP/in" "" cat "$TMP/o"
+clean_run "empty last command"   "$TMP/pipex_m" "$TMP/in" cat "" "$TMP/o"
 clean_run "command with spaces"  "$TMP/pipex_m" "$TMP/in" "   " "  cat  " "$TMP/o"
 
 echo "== 4. Bonus part, multiple pipes =="
@@ -72,6 +84,11 @@ clean_run "3 commands"           "$TMP/pipex_b" "$TMP/in" cat cat "wc -l" "$TMP/
 clean_run "8 commands"           "$TMP/pipex_b" "$TMP/in" cat cat cat cat cat cat cat "wc -c" "$TMP/o"
 clean_run "unknown in the middle" "$TMP/pipex_b" "$TMP/in" cat "not-a-command" cat "$TMP/o"
 clean_run "missing infile (bonus)" "$TMP/pipex_b" "$TMP/nope" cat cat "$TMP/o"
+clean_run "bonus redirection failure" "$TMP/pipex_b" "$TMP/in" "sleep 0" cat "$TMP/outdir"
+clean_run "unknown first command (bonus)" "$TMP/pipex_b" "$TMP/in" "not-a-command" cat "$TMP/o"
+clean_run "unknown last command (bonus)" "$TMP/pipex_b" "$TMP/in" cat "not-a-command" "$TMP/o"
+clean_run "empty first command (bonus)" "$TMP/pipex_b" "$TMP/in" "" cat "$TMP/o"
+clean_run "empty last command (bonus)" "$TMP/pipex_b" "$TMP/in" cat "" "$TMP/o"
 
 echo "== 5. Bonus part, here_doc =="
 clean_run "here_doc nominal"     "$TMP/pipex_b" here_doc END cat "wc -l" "$TMP/h" < "$TMP/here"
@@ -79,15 +96,35 @@ clean_run "here_doc no limiter"  "$TMP/pipex_b" here_doc END cat "wc -l" "$TMP/h
 clean_run "here_doc chain"       "$TMP/pipex_b" here_doc END grep x "tr a-z A-Z" cat "wc -c" "$TMP/h" < "$TMP/here"
 clean_run "here_doc bad command" "$TMP/pipex_b" here_doc END "not-a-command" cat "$TMP/h" < "$TMP/here"
 
-echo "== 6. No still-reachable block on the error path =="
-# A leak that only happens when a command cannot be found is the most common
-# pipex leak: px_split() allocates the argv and execve() never returns.
+echo "== 6. Valgrind: inherited heap on early child exits =="
 if command -v valgrind >/dev/null 2>&1; then
-	valgrind --leak-check=full --error-exitcode=99 -q \
-		./pipex "$TMP/in" "not-a-command" cat "$TMP/o" >/dev/null 2>&1
-	[ $? -ne 99 ] && ok || ko "valgrind found a leak on the execve error path"
+	if cc -Wall -Wextra -Werror -g -I include $BONS libft/libft.a -o "$TMP/pipex_b_valgrind" 2>"$TMP/valgrind-build.log"; then
+		valgrind_case() {
+			local label=$1
+			local rc
+			shift
+			timeout 60 valgrind --quiet --leak-check=full --show-leak-kinds=all --errors-for-leak-kinds=all --error-exitcode=99 "$TMP/pipex_b_valgrind" "$@" > /dev/null 2>"$TMP/valgrind.log"
+			rc=$?
+			if [ "$rc" -eq 99 ] || [ "$rc" -eq 124 ] || [ "$rc" -ge 128 ] || grep -qE 'ERROR SUMMARY: [1-9]' "$TMP/valgrind.log"; then
+				ko "$label: Valgrind reported an error"
+				grep -E 'lost:|still reachable:|ERROR SUMMARY:' "$TMP/valgrind.log" | tail -8
+			else
+				ok
+			fi
+		}
+		valgrind_case "unwritable outfile (#14)" "$TMP/in" "cat -e" "cat -e" "$TMP/outdir"
+		valgrind_case "unwritable outfile after sleep (#15)" "$TMP/in" "sleep 0" "cat -e" "$TMP/outdir"
+		valgrind_case "missing infile and outfile (#16)" "$TMP/nope" "cat -e" "cat -e" "$TMP/outdir"
+		valgrind_case "unknown first command (#17)" "$TMP/in" "not-a-command" "cat -e" "$TMP/o"
+		valgrind_case "unknown last command (#18)" "$TMP/in" "cat -e" "not-a-command" "$TMP/o"
+		valgrind_case "empty first command (#24)" "$TMP/in" "" "cat -e" "$TMP/o"
+		valgrind_case "empty last command (#25)" "$TMP/in" "cat -e" "" "$TMP/o"
+	else
+		ko "could not build the normal bonus binary for Valgrind"
+		head -8 "$TMP/valgrind-build.log"
+	fi
 else
-	ok
+	printf '  [INFO] Valgrind unavailable; ASan/LSan checks above remain active.\n'
 fi
 
 printf '\n  \033[1;34mmemory\033[0m: %d passed, %d failed\n' "$PASS" "$FAIL"

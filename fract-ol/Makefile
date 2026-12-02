@@ -63,7 +63,7 @@ mb: $(NAME)
 	./$(NAME) multibrot 3
 
 # ---- tests ----
-test: $(NAME)
+test:
 	./tests/run_tests.sh
 
 # ---- clean ----

@@ -19,6 +19,8 @@ import os
 import re
 import sys
 import time
+from types import SimpleNamespace
+from unittest.mock import patch
 
 import django
 
@@ -31,6 +33,7 @@ from django.conf import settings
 from django.core.management import call_command
 from django.test import Client
 from django.contrib.auth import get_user_model
+from tips_app import views as tips_views
 
 call_command('migrate', verbosity=0, interactive=False)
 User = get_user_model()
@@ -46,6 +49,15 @@ def body(resp):
 
 
 # --- ex00 : sessions anonymes
+# Rend les tirages deterministes pour qu'une collision aleatoire ne rende pas
+# intermittents les tests d'expiration et d'isolation des sessions.
+name_choices = iter(settings.ANONYMOUS_NAMES)
+name_choice_patch = patch.object(
+    tips_views,
+    'random',
+    SimpleNamespace(choice=lambda _available: next(name_choices)),
+)
+name_choice_patch.start()
 c = Client()
 r = c.get('/')
 b = body(r)
@@ -79,6 +91,7 @@ emit('name_expires', bool(m3 and m4 and m3.group(1) != m4.group(1)))
 c3 = Client()
 m5 = re.search(r'Hello\s+([A-Za-z0-9_-]+)!', body(c3.get('/')))
 emit('different_visitors', bool(m3 and m5 and m3.group(1) != m5.group(1)))
+name_choice_patch.stop()
 
 # --- ex01 : authentification
 r = c.get('/')

@@ -53,6 +53,7 @@ vgcore.*
 # Python / Script caches
 __pycache__/
 *.py[cod]
+.venv/
 
 # Editors, IDEs & OS metadata
 .vscode/

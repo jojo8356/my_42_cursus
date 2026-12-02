@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>fr._42</groupId><artifactId>module09-ex00-chat</artifactId><version>1.0.0</version><packaging>pom</packaging>
+  <properties><maven.compiler.release>17</maven.compiler.release><project.build.sourceEncoding>UTF-8</project.build.sourceEncoding><spring.version>6.2.3</spring.version><junit.version>5.11.4</junit.version></properties>
+  <modules><module>socket-server</module><module>socket-client</module></modules>
+</project>

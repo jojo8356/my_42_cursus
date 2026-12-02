@@ -2,9 +2,8 @@
 # ──────────────────────────────────────────────────────────────────────
 # fdf test orchestrator
 #
-# Builds the project and runs all headless test suites (no X11 required).
-# The mlx-dependent parts (window creation, event loop) are tested on the
-# user's machine where X11 is available.
+# Runs all headless test suites without X11 or an external MiniLibX install.
+# A test-only mlx.h and no-op MLX stubs are used for the hook tests.
 #
 # Usage:  ./tests/run_tests.sh
 # Exit:   0 = all passed, 1 = some failed
@@ -17,7 +16,7 @@ cd "$ROOT_DIR"
 
 CC=${CC:-gcc}
 CFLAGS="-Wall -Wextra -O2 -g -fno-omit-frame-pointer"
-CFLAGS="$CFLAGS -I includes -I ../libft -I ../mlx"
+CFLAGS="$CFLAGS -I tests/stubs -I includes -I ../libft"
 LDFLAGS="-lm"
 
 # ---- build libft ----
@@ -61,7 +60,7 @@ run_test test_math   tests/test_math.c
 run_test test_draw   tests/test_draw.c
 run_test test_color  tests/test_color.c
 
-# test_hooks needs hooks.c + mlx stubs (hooks.c references mlx functions).
+# test_hooks links the headless stubs for redraw/cleanup and MiniLibX calls.
 echo ""
 echo "→ Compiling & running: test_hooks"
 if $CC $CFLAGS -I tests tests/test_hooks.c $CORE_SRCS src/hooks.c tests/test_mlx_stub.c ../libft/libft.a $LDFLAGS -o "tests/test_hooks" 2>"tests/test_hooks.err"; then

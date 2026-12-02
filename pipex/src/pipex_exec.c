@@ -21,12 +21,15 @@
 ** doing it before the fork would leak the allocation in every child.
 */
 
-void	px_exec(char *const argv[], char **envp)
+void	px_exec(char **argv, char **envp)
 {
 	char	*path;
 
 	if (!argv || !argv[0] || !*argv[0])
+	{
+		px_free_tab(argv);
 		exit(EXIT_CMD);
+	}
 	path = px_resolve(argv[0], envp);
 	if (!path)
 	{
@@ -34,10 +37,12 @@ void	px_exec(char *const argv[], char **envp)
 			px_error(argv[0], NULL, EXIT_NOEXEC);
 		else
 			px_error(NULL, argv[0], EXIT_CMD);
+		px_free_tab(argv);
 		exit(EXIT_CMD);
 	}
 	execve(path, argv, envp);
 	px_error(path, NULL, EXIT_NOEXEC);
 	free(path);
+	px_free_tab(argv);
 	exit(EXIT_NOEXEC);
 }

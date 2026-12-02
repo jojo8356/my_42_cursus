@@ -1,23 +1,23 @@
 /* ************************************************************************** */
-/*                                                                          */
+/*                                                                            */
 /*                                                        :::      ::::::::   */
-/*   ft_arrlen.c                                           :+:      :+:    :+:   */
+/*   ft_arrlen.c                                        :+:      :+:    :+:   */
 /*                                                    +:+ +:+         +:+     */
 /*   By: jojo8356 <jojo8356@student.42.fr>          +#+  +:+       +#+        */
 /*                                                +#+#+#+#+#+   +#+           */
 /*   Created: 2026/11/12 15:45:00 by jojo8356          #+#    #+#             */
 /*   Updated: 2026/11/12 15:45:00 by jojo8356         ###   ########.fr       */
-/*                                                                          */
+/*                                                                            */
 /* ************************************************************************** */
 
-# include "libft.h"
+#include "libft.h"
 
-int ft_arrlen(char **arr)
+int	ft_arrlen(char **arr)
 {
-    int len;
+	int	len;
 
-    len = 0;
-    while (arr && arr[len])
-        len++;
-    return (len);
+	len = 0;
+	while (arr && arr[len])
+		len++;
+	return (len);
 }

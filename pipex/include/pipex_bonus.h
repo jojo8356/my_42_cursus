@@ -41,6 +41,7 @@ int		px_here_doc_file(const char *limiter);
 int		px_run_bonus(int ac, char **av, char **envp);
 
 /* pipex_child_bonus.c */
+int		px_setup_in(t_px *px, char *file);
 void	px_close_ends(t_px *px, int pfd[2], int last);
 int		px_child_out(t_px *px);
 void	px_child(t_px *px, int pfd[2], int idx);

@@ -28,12 +28,25 @@ CHECKS = [
 
 def main() -> int:
     failures = []
-    for name in CHECKS:
-        print(f"\n{'=' * 70}\n{name}\n{'=' * 70}")
+    total = len(CHECKS)
+    for index, name in enumerate(CHECKS, start=1):
+        completed = index - 1
+        percent = completed * 100 // total
+        print(
+            f"DJANGO_POOL_PROGRESS: {percent}% ({completed}/{total}) — début {name}",
+            flush=True,
+        )
+        print(f"\n{'=' * 70}\n{name}\n{'=' * 70}", flush=True)
         proc = subprocess.run([sys.executable, str(HERE / name)],
                               cwd=str(HERE))
         if proc.returncode != 0:
             failures.append(name)
+        percent = index * 100 // total
+        result = "FAIL" if proc.returncode != 0 else "PASS"
+        print(
+            f"DJANGO_POOL_PROGRESS: {percent}% ({index}/{total}) — {name}: {result}",
+            flush=True,
+        )
 
     print(f"\n{'=' * 70}")
     if failures:

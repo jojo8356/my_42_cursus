@@ -82,7 +82,7 @@ make
 
 ### Tests
 
-Headless unit tests (no X11 required):
+Headless unit tests (no X11 or external MiniLibX installation required):
 
 ```bash
 ./tests/run_tests.sh
@@ -120,6 +120,7 @@ fdf/
 │   ├── test_color.c       # Color tests
 │   ├── test_hooks.c       # Event handler logic tests
 │   ├── test_mlx_stub.c    # MiniLibX stubs for headless testing
+│   ├── stubs/mlx.h        # Test-only header; no external mlx dependency
 │   ├── run_tests.sh       # Test orchestrator
 │   └── maps/              # Test map files
 ├── Makefile
@@ -216,7 +217,7 @@ make
 
 ### Tests
 
-Tests unitaires sans GUI (sans X11 requis) :
+Tests unitaires sans GUI (ni X11 ni installation externe de MiniLibX requise) :
 
 ```bash
 ./tests/run_tests.sh
@@ -254,6 +255,7 @@ fdf/
 │   ├── test_color.c       # Tests de couleur
 │   ├── test_hooks.c       # Tests de logique d'événements
 │   ├── test_mlx_stub.c    # Stubs MiniLibX pour tests sans GUI
+│   ├── stubs/mlx.h        # Header de test, sans dépendance MiniLibX externe
 │   ├── run_tests.sh       # Orchestrateur de tests
 │   └── maps/              # Fichiers de cartes de test
 ├── Makefile

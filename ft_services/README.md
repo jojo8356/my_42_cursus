@@ -56,9 +56,15 @@ dans son **pod dédié**, les images **construites depuis Alpine** avec
 - ✅ **Bonus** : Grafana, InfluxDB, Telegraf, SSH.
 
 ## Prérequis
-- Docker Engine
+- Docker Engine (recommandé) **ou** Podman — un seul runtime est choisi par exécution
 - minikube + kubectl
-- Linux (le script `setup.sh` installe les prérequis sur la VM 42)
+- Linux (Debian/Ubuntu pour l’installation automatique des prérequis)
+
+Docker est choisi par défaut lorsqu’il est opérationnel. Pour utiliser Podman seul :
+
+```bash
+CONTAINER_ENGINE=podman ./setup.sh
+```
 
 ## Utilisation
 

@@ -40,15 +40,6 @@ char	*px_path_value(char **envp)
 	return (NULL);
 }
 
-int	px_is_executable(const char *path)
-{
-	if (access(path, X_OK) != 0)
-		return (0);
-	if (access(path, F_OK) != 0)
-		return (0);
-	return (1);
-}
-
 static char	*px_join_path(const char *dir, const char *cmd)
 {
 	size_t	dlen;
@@ -99,18 +90,35 @@ static char	*px_strdup(const char *str)
 	return (copy);
 }
 
+static char	*px_find_in_dirs(char **dirs, const char *cmd)
+{
+	char	*candidate;
+	size_t	i;
+
+	i = 0;
+	while (dirs[i])
+	{
+		candidate = px_join_path(dirs[i], cmd);
+		if (candidate && access(candidate, X_OK) == 0
+			&& access(candidate, F_OK) == 0)
+			return (candidate);
+		free(candidate);
+		i++;
+	}
+	return (NULL);
+}
+
 char	*px_resolve(const char *cmd, char **envp)
 {
+	char	*path;
 	char	**dirs;
 	char	*candidate;
-	char	*path;
-	size_t	i;
 
 	if (!cmd || !*cmd)
 		return (NULL);
 	if (strchr(cmd, '/'))
 	{
-		if (px_is_executable(cmd))
+		if (access(cmd, X_OK) == 0 && access(cmd, F_OK) == 0)
 			return (px_strdup(cmd));
 		return (NULL);
 	}
@@ -120,18 +128,7 @@ char	*px_resolve(const char *cmd, char **envp)
 	dirs = px_split(path, ':');
 	if (!dirs)
 		return (NULL);
-	i = 0;
-	candidate = NULL;
-	while (dirs[i])
-	{
-		if (candidate)
-			free(candidate);
-		candidate = px_join_path(dirs[i], cmd);
-		if (candidate && px_is_executable(candidate))
-			return (px_free_tab(dirs), candidate);
-		i++;
-	}
-	free(candidate);
+	candidate = px_find_in_dirs(dirs, cmd);
 	px_free_tab(dirs);
-	return (NULL);
+	return (candidate);
 }

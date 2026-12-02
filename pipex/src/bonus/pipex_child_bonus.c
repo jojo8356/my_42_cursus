@@ -30,6 +30,25 @@ void	px_close_ends(t_px *px, int pfd[2], int last)
 		close(px->prev);
 }
 
+int	px_setup_in(t_px *px, char *file)
+{
+	if (!*file)
+	{
+		errno = ENOENT;
+		px->prev = -1;
+	}
+	else
+		px->prev = open(file, O_RDONLY);
+	if (px->prev < 0)
+	{
+		px_error(file, NULL, EXIT_USAGE);
+		px->prev = open("/dev/null", O_RDONLY);
+		if (px->prev < 0)
+			return (-1);
+	}
+	return (0);
+}
+
 /*
 ** The output file is opened by the last child, not by the parent: an
 ** unwritable path must kill cmd_n only, and let the earlier commands run in
@@ -53,29 +72,41 @@ int	px_child_out(t_px *px)
 	return (fd);
 }
 
+static int	px_child_redirect(t_px *px, int pfd[2], int last)
+{
+	int	fd;
+
+	if (px->prev >= 0 && dup2(px->prev, STDIN_FILENO) < 0)
+		return (-1);
+	if (!last)
+		return (dup2(pfd[1], STDOUT_FILENO));
+	fd = px_child_out(px);
+	if (fd < 0)
+		return (-1);
+	if (dup2(fd, STDOUT_FILENO) < 0)
+	{
+		close(fd);
+		return (-1);
+	}
+	close(fd);
+	return (0);
+}
+
 void	px_child(t_px *px, int pfd[2], int idx)
 {
 	char	**cmd;
 	int		last;
-	int		fd;
 
 	signal(SIGPIPE, SIG_DFL);
 	last = (idx == px->ncmd - 1);
 	cmd = px_split(px->argv[idx], ' ');
 	if (!cmd)
 		exit(EXIT_USAGE);
-	if (px->prev >= 0 && dup2(px->prev, STDIN_FILENO) < 0)
-		exit(EXIT_USAGE);
-	if (last)
+	if (px_child_redirect(px, pfd, last) < 0)
 	{
-		fd = px_child_out(px);
-		if (fd < 0 || dup2(fd, STDOUT_FILENO) < 0)
-			exit(EXIT_USAGE);
-		close(fd);
-	}
-	else if (dup2(pfd[1], STDOUT_FILENO) < 0)
+		px_free_tab(cmd);
 		exit(EXIT_USAGE);
+	}
 	px_close_ends(px, pfd, last);
 	px_exec(cmd, px->envp);
 }
-

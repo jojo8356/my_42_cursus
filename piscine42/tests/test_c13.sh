@@ -9,8 +9,14 @@ echo "== C13 =="
 if gcc -Wall -Wextra -Wno-strict-prototypes -o "$OUT" "$ROOT/tests/c13_test.c" \
 	"$ROOT"/c13/ex*/*.c 2>"$T/c13_cc.log"; then
 	if command -v valgrind >/dev/null 2>&1; then
-		valgrind --error-exitcode=42 --leak-check=full "$OUT" 2>"$T/c13_vg.log" \
-			|| { echo "  ERREURS VALGRIND :"; tail -20 "$T/c13_vg.log"; }
+		if ! valgrind --error-exitcode=42 --leak-check=full "$OUT" 2>"$T/c13_vg.log"; then
+			echo "  ERREURS VALGRIND :"
+			tail -20 "$T/c13_vg.log"
+			rm -f "$OUT"
+			exit 1
+		fi
+	else
+		echo "  SKIP Valgrind indisponible : fuites memoire non verifiees"
 	fi
 	"$OUT"
 	RC=$?

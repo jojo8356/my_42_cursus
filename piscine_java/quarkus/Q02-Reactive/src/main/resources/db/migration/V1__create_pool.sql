@@ -1,0 +1,7 @@
+CREATE TABLE pool (
+    id SERIAL PRIMARY KEY,
+    name TEXT NOT NULL,
+    city TEXT NOT NULL,
+    capacity INTEGER NOT NULL DEFAULT 0,
+    open BOOLEAN NOT NULL DEFAULT TRUE
+);

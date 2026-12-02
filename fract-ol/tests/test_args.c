@@ -17,9 +17,18 @@
 # include "test_framework.h"
 
 # include <string.h>
+# include <fcntl.h>
+# include <unistd.h>
 
 int main(void)
 {
+    /* Invalid-argument cases intentionally emit diagnostics to stderr. */
+    int null_fd = open("/dev/null", O_WRONLY);
+    if (null_fd >= 0)
+    {
+        dup2(null_fd, STDERR_FILENO);
+        close(null_fd);
+    }
     TEST_BEGIN();
 
     /* ═══════════════════════════════════════════════════════════

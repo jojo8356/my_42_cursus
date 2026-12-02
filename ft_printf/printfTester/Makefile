@@ -1,4 +1,4 @@
-TIMEOUT_US 		= 400000 #if you timeout you can try to increase this value
+TIMEOUT_US 		= 400000 #maximum per-test deadline in microseconds (poll wakes immediately on completion)
 
 .DEFAULT_GOAL	:= m
 SHELL			= bash
@@ -11,22 +11,25 @@ MANDATORY		= c s p d i u x upperx percent mix
 
 BONUS			= minus 0 dot sharp space +
 
-CC				= clang++ -std=c11 -Wno-everything
-CFLAGS			= -g3 -ldl -std=c++11 -I utils/ -I.. $(addprefix -I, $(shell find .. -regex ".*/.*\.h" | grep -oh ".*/"))
+TEST_CXX	?= $(shell if command -v clang++ >/dev/null 2>&1; then echo clang++; elif command -v c++ >/dev/null 2>&1; then echo c++; else echo g++; fi)
+# Dynamic format strings are intentional in the printf comparison harness.
+CXXFLAGS	= -g3 -ldl -std=c++11 -Wno-format-security -I utils/ -I.. $(addprefix -I, $(shell find .. -regex ".*/.*\.h" | grep -oh ".*/"))
 
 TEST_NUMBER := $(wordlist 2, $(words $(MAKECMDGOALS)), $(MAKECMDGOALS))
 $(eval $(TEST_NUMBER):;@:)
 
 UNAME = $(shell uname -s)
 ifeq ($(UNAME), Linux)
-    VALGRIND = valgrind -q --leak-check=full --error-exitcode=99 --track-origins=yes
+ifneq ($(shell command -v valgrind 2>/dev/null),)
+VALGRIND ?= valgrind -q --leak-check=full --error-exitcode=99 --track-origins=yes
+endif
 endif
 
 $(MANDATORY): %: mandatory_start
-	@$(CC) $(CFLAGS) -gdwarf-4 -D TIMEOUT_US=$(TIMEOUT_US) $(UTILS) $(TESTS_PATH)$*_test.cpp -L.. -lftprintf -o $*_test && $(VALGRIND) ./$*_test $(TEST_NUMBER) && rm -f $*_test
+	@$(TEST_CXX) $(CXXFLAGS) -gdwarf-4 -D TIMEOUT_US=$(TIMEOUT_US) $(UTILS) $(TESTS_PATH)$*_test.cpp -L.. -lftprintf -o $*_test && $(VALGRIND) ./$*_test $(TEST_NUMBER) && rm -f $*_test
 
 $(BONUS): %: bonus_start
-	@$(CC) $(CFLAGS) -gdwarf-4 -D TIMEOUT_US=$(TIMEOUT_US) $(UTILS) $(TESTS_PATH)$*_test.cpp -L.. -lftprintf -o $*_test && $(VALGRIND) ./$*_test $(TEST_NUMBER) && rm -f $*_test
+	@$(TEST_CXX) $(CXXFLAGS) -gdwarf-4 -D TIMEOUT_US=$(TIMEOUT_US) $(UTILS) $(TESTS_PATH)$*_test.cpp -L.. -lftprintf -o $*_test && $(VALGRIND) ./$*_test $(TEST_NUMBER) && rm -f $*_test
 
 mandatory_start: checkmakefile
 	@tput setaf 6

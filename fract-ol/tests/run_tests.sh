@@ -2,9 +2,8 @@
 # ──────────────────────────────────────────────────────────────────────
 # fract-ol test orchestrator
 #
-# Builds the project and runs all headless test suites (no X11 required).
-# The mlx-dependent parts (window creation, event loop) are tested on the
-# user's machine where X11 is available.
+# Runs all headless test suites without X11 or an external MiniLibX install.
+# Core tests use a test-only mlx.h shim and exclude the graphical modules.
 #
 # Usage:  ./tests/run_tests.sh
 # Exit:   0 = all passed, 1 = some failed
@@ -17,7 +16,7 @@ cd "$ROOT_DIR"
 
 CC=${CC:-gcc}
 CFLAGS="-Wall -Wextra -O2 -g -fno-omit-frame-pointer"
-CFLAGS="$CFLAGS -I includes -I ../libft -I ../mlx"
+CFLAGS="$CFLAGS -I tests/stubs -I includes -I ../libft"
 LDFLAGS="-lm -lpthread"
 
 # mlx is not required for headless tests (only math/color/transform/args/thread).

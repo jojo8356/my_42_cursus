@@ -3,18 +3,14 @@
 #  ft_services — setup.sh (42 School)                                        #
 #                                                                              #
 #  Orchestrates the full Kubernetes cluster:                               #
-#    - vm        : install prerequisites (docker, minikube, kubectl)         #
-#    - minikube  : start the local cluster                                   #
-#    - img       : build all custom Docker images (Alpine base)              #
+#    - vm        : install one container runtime + minikube + kubectl         #
+#    - minikube  : start the local cluster with that runtime's driver         #
+#    - img       : build all custom images with the selected runtime          #
 #    - dep       : load images into minikube + apply manifests               #
 #    - svc       : (alias) deploy everything                                #
 #                                                                              #
-#  Usage:                                                                    #
-#    ./setup.sh                      # full stack (vm minikube img dep svc)  #
-#    ./setup.sh x                    # skip VM setup (outside the 42 VM)     #
-#    ./setup.sh minikube img         # only those stages                     #
-#    ./setup.sh nginx wordpress      # build + deploy only those services    #
-#    ./setup.sh vm minikube img dep svc   # explicit full sequence          #
+#  Docker is preferred. If only Podman is available, use CONTAINER_ENGINE=podman;
+#  the script then uses Minikube's Podman driver and never calls Docker.       #
 # ============================================================================ #
 set -e
 
@@ -27,6 +23,7 @@ YAML_DIR="${SCRIPT_DIR}/yaml"
 SERVICES="nginx ftp wordpress mysql phpmyadmin grafana influxdb telegraf ssh"
 MANDATORY="nginx ftp wordpress mysql phpmyadmin"
 BONUS="grafana influxdb telegraf ssh"
+CONTAINER_ENGINE="${CONTAINER_ENGINE:-auto}"
 
 # Colored logging
 log()  { printf "\033[36m>>\033[0m %s\n" "$*"; }
@@ -38,44 +35,88 @@ require_cmd() {
     command -v "$1" >/dev/null 2>&1 || die "required command not found: $1"
 }
 
-# --- Stage: VM prerequisites ---------------------------------------------------
+# Choose exactly one engine per invocation. A reachable Docker daemon wins;
+# otherwise use a reachable Podman service, then an installed CLI to be started.
+select_container_engine() {
+    case "$CONTAINER_ENGINE" in
+        auto)
+            if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+                CONTAINER_ENGINE=docker
+            elif command -v podman >/dev/null 2>&1 && podman info >/dev/null 2>&1; then
+                CONTAINER_ENGINE=podman
+            elif command -v docker >/dev/null 2>&1; then
+                CONTAINER_ENGINE=docker
+            elif command -v podman >/dev/null 2>&1; then
+                CONTAINER_ENGINE=podman
+            else
+                CONTAINER_ENGINE=docker
+            fi
+            ;;
+        docker|podman) ;;
+        *) die "CONTAINER_ENGINE must be auto, docker or podman (got '$CONTAINER_ENGINE')." ;;
+    esac
+}
+
+# --- Stage: runtime + Kubernetes prerequisites -------------------------------
 stage_vm() {
-    log "Stage VM: installing prerequisites..."
+    log "Stage VM: installing prerequisites for ${CONTAINER_ENGINE} + minikube + kubectl..."
     require_cmd apt-get
-    apt-get update -y
-    apt-get install -y docker.io curl apt-transport-https ca-certificates
-    systemctl enable --now docker 2>/dev/null || true
-    # minikube + kubectl
+    apt-get update
+    apt-get install -y curl ca-certificates
+    if ! command -v "$CONTAINER_ENGINE" >/dev/null 2>&1; then
+        if [ "$CONTAINER_ENGINE" = docker ]; then
+            apt-get install -y docker.io
+        else
+            apt-get install -y podman uidmap slirp4netns fuse-overlayfs
+        fi
+    fi
+    if [ "$CONTAINER_ENGINE" = docker ]; then
+        systemctl enable --now docker 2>/dev/null || true
+    fi
+
+    # Install only missing minikube/kubectl binaries, matched to host arch.
+    local arch kubectl_version
+    case "$(uname -m)" in
+        x86_64) arch=amd64 ;;
+        aarch64|arm64) arch=arm64 ;;
+        *) die "unsupported host architecture for minikube: $(uname -m)" ;;
+    esac
     if ! command -v minikube >/dev/null 2>&1; then
-        curl -LO "https://storage.googleapis.com/minikube/releases/latest/minikube-linux-amd64" \
+        curl -fsSL "https://storage.googleapis.com/minikube/releases/latest/minikube-linux-${arch}" \
             -o /usr/local/bin/minikube
         chmod +x /usr/local/bin/minikube
     fi
     if ! command -v kubectl >/dev/null 2>&1; then
-        curl -LO "https://storage.googleapis.com/kubernetes-release/release/latest/bin/linux/amd64/kubectl" \
+        kubectl_version="$(curl -fsSL https://dl.k8s.io/release/stable.txt)"
+        curl -fsSL "https://dl.k8s.io/release/${kubectl_version}/bin/linux/${arch}/kubectl" \
             -o /usr/local/bin/kubectl
         chmod +x /usr/local/bin/kubectl
     fi
-    ok "prerequisites installed (docker, minikube, kubectl)"
+    ok "prerequisites installed (one runtime: ${CONTAINER_ENGINE}, minikube, kubectl)"
 }
 
 # --- Stage: start minikube ----------------------------------------------------
 stage_minikube() {
-    log "Stage minikube: starting cluster..."
+    log "Stage minikube: starting cluster with driver '${CONTAINER_ENGINE}'..."
     require_cmd minikube
+    require_cmd "$CONTAINER_ENGINE"
     if minikube status >/dev/null 2>&1; then
         log "minikube already running."
     else
-        minikube start --driver=docker --cpus=2 --memory=4096
+        minikube start --driver="$CONTAINER_ENGINE" --cpus=2 --memory=4096
     fi
-    eval "$(minikube docker-env)"
-    ok "minikube cluster ready"
+    # Docker's driver can build directly into Minikube's image store. For
+    # Podman, images are built in Podman's store and imported in stage_dep.
+    if [ "$CONTAINER_ENGINE" = docker ]; then
+        eval "$(minikube docker-env)"
+    fi
+    ok "minikube cluster ready (driver: ${CONTAINER_ENGINE})"
 }
 
 # --- Stage: build images ------------------------------------------------------
 stage_img() {
-    log "Stage img: building custom Docker images (Alpine base)..."
-    require_cmd docker
+    log "Stage img: building custom images with ${CONTAINER_ENGINE} (Alpine base)..."
+    require_cmd "$CONTAINER_ENGINE"
     for svc in $SERVICES; do
         df="${SRC_DIR}/${svc}/Dockerfile"
         if [ ! -f "$df" ]; then
@@ -83,18 +124,33 @@ stage_img() {
             continue
         fi
         log "building image ${svc}:ft_services ..."
-        docker build -t "${svc}:ft_services" "${SRC_DIR}/${svc}"
+        "$CONTAINER_ENGINE" build -t "${svc}:ft_services" "${SRC_DIR}/${svc}"
         ok "image ${svc}:ft_services built"
     done
 }
 
-# --- Stage: load images + deploy manifests -------------------------------------
+# --- Stage: load images + deploy manifests -----------------------------------
 stage_dep() {
     log "Stage dep: loading images into minikube + applying manifests..."
     require_cmd kubectl
+    require_cmd "$CONTAINER_ENGINE"
     for svc in $SERVICES; do
-        if docker image inspect "${svc}:ft_services" >/dev/null 2>&1; then
-            minikube image load "${svc}:ft_services"
+        if "$CONTAINER_ENGINE" image inspect "${svc}:ft_services" >/dev/null 2>&1; then
+            if [ "$CONTAINER_ENGINE" = docker ]; then
+                minikube image load "${svc}:ft_services"
+            else
+                local image_tar
+                image_tar="$(mktemp)"
+                if ! "$CONTAINER_ENGINE" save -o "$image_tar" "${svc}:ft_services"; then
+                    rm -f "$image_tar"
+                    die "could not export Podman image ${svc}:ft_services"
+                fi
+                if ! minikube image load "$image_tar"; then
+                    rm -f "$image_tar"
+                    die "could not import Podman image ${svc}:ft_services into minikube"
+                fi
+                rm -f "$image_tar"
+            fi
         fi
     done
     # Base resources
@@ -147,6 +203,9 @@ main() {
             *) warn "unknown argument: ${a} (ignored)" ;;
         esac
     done
+
+    select_container_engine
+    log "Selected container runtime for this run: ${CONTAINER_ENGINE} (no other runtime will be used)."
 
     # Default: full sequence
     if [ -z "$stages" ] && [ -z "$services" ]; then

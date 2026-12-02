@@ -41,7 +41,7 @@ run: $(NAME)
 	./$(NAME) tests/maps/basic.fdf
 
 # ---- tests ----
-test: $(NAME)
+test:
 	./tests/run_tests.sh
 
 # ---- clean ----

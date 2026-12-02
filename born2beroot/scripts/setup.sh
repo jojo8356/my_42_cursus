@@ -45,6 +45,36 @@ BONUS_STEPS=(
 	"90-bonus-service.sh:vsftpd + fail2ban (service of my choice)"
 )
 
+if [[ -n "${B2BR_PROGRESS_TOTAL:-}" ]]; then
+	PROGRESS_TOTAL="$B2BR_PROGRESS_TOTAL"
+	PROGRESS_DONE="${B2BR_PROGRESS_DONE:-0}"
+else
+	PROGRESS_TOTAL=${#STEPS[@]}
+	[ "$WITH_BONUS" = "0" ] || PROGRESS_TOTAL=$((PROGRESS_TOTAL + ${#BONUS_STEPS[@]}))
+	PROGRESS_DONE=0
+fi
+[[ "$PROGRESS_TOTAL" =~ ^[1-9][0-9]*$ && "$PROGRESS_DONE" =~ ^[0-9]+$ ]] \
+	|| die 'invalid Born2BeRoot progress counters'
+
+progress_emit() {
+	local label="$1" percent=100
+	if [ "$PROGRESS_TOTAL" -gt 0 ]; then
+		percent=$((PROGRESS_DONE * 100 / PROGRESS_TOTAL))
+	fi
+	printf 'B2BR_PROGRESS: %d%% (%d/%d) — %s\n' \
+		"$percent" "$PROGRESS_DONE" "$PROGRESS_TOTAL" "$label"
+}
+
+progress_current() {
+	progress_emit "$1 — en cours"
+}
+
+progress_advance() {
+	PROGRESS_DONE=$((PROGRESS_DONE + 1))
+	[ "$PROGRESS_DONE" -le "$PROGRESS_TOTAL" ] || PROGRESS_DONE="$PROGRESS_TOTAL"
+	progress_emit "$1"
+}
+
 if [ "${LIST_ONLY:-0}" = "1" ]; then
 	printf 'Mandatory steps:\n'
 	for s in "${STEPS[@]}"; do printf '  %-24s %s\n' "${s%%:*}" "${s#*:}"; done
@@ -78,7 +108,13 @@ run_step() {
 	local spec="$1" script="${1%%:*}" label="${1#*:}"
 	[ -x "$B2BR_SCRIPTS/setup/$script" ] || die "missing step: $script"
 	printf '\n--- %s — %s\n' "$script" "$label"
-	"$B2BR_SCRIPTS/setup/$script" || die "step $script failed"
+	progress_current "$script"
+	if "$B2BR_SCRIPTS/setup/$script"; then
+		progress_advance "$script terminé"
+	else
+		progress_advance "$script en échec"
+		die "step $script failed"
+	fi
 }
 
 for step in "${STEPS[@]}"; do

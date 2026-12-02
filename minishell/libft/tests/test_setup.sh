@@ -25,7 +25,7 @@ fail() {
 
 printf "${BOLD}${CYAN}=== PHASE 1 : CONFORMITE DU PROJET, NORME, MAKEFILE, SYMBOLES & README (v19.3) ===${RESET}\n"
 
-# 1. Exact file inventory check (43 .c files + libft.h + Makefile + README.md)
+# 1. Exact inventory: 43 subject files plus two Minishell-only helpers.
 EXPECTED_C_FILES=(
 	ft_isalpha.c ft_isdigit.c ft_isalnum.c ft_isascii.c ft_isprint.c
 	ft_strlen.c ft_memset.c ft_bzero.c ft_memcpy.c ft_memmove.c
@@ -38,28 +38,30 @@ EXPECTED_C_FILES=(
 	ft_lstnew.c ft_lstadd_front.c ft_lstsize.c ft_lstlast.c
 	ft_lstadd_back.c ft_lstdelone.c ft_lstclear.c ft_lstiter.c ft_lstmap.c
 )
+MINISHELL_HELPER_C_FILES=(ft_arrlen.c ft_strcmp.c)
+EXPECTED_C_COUNT=45
 
 make -C "$LIBFT_DIR" fclean >/dev/null 2>&1 || true
 
 MISSING=0
-for f in "${EXPECTED_C_FILES[@]}" libft.h Makefile README.md; do
+for f in "${EXPECTED_C_FILES[@]}" "${MINISHELL_HELPER_C_FILES[@]}" libft.h Makefile README.md; do
 	if [ ! -f "$LIBFT_DIR/$f" ]; then
 		fail "Fichier manquant a la racine de libft/ : $f"
 		MISSING=1
 	fi
 done
 if [ "$MISSING" -eq 0 ]; then
-	pass "Presence des 43 fichiers ft_*.c, libft.h, Makefile et README.md a la racine"
+	pass "Presence des 43 fichiers du sujet + 2 helpers Minishell, libft.h, Makefile et README.md"
 fi
 
 EXTRA_FILES=$(find "$LIBFT_DIR" -maxdepth 1 -type f \
 	! -name 'Makefile' ! -name 'libft.h' ! -name 'README.md' \
 	! -name '.gitignore' ! -name 'ft_*.c')
-ACTUAL_C_COUNT=$(find "$LIBFT_DIR" -maxdepth 1 -name 'ft_*.c' | wc -l | tr -d ' ')
-if [ -z "$EXTRA_FILES" ] && [ "$ACTUAL_C_COUNT" -eq 43 ]; then
-	pass "Aucun fichier parasite ou inutilise dans libft/ (exactement 43 fichiers .c)"
+ACTUAL_C_COUNT=$(find "$LIBFT_DIR" -maxdepth 1 -type f -name 'ft_*.c' | wc -l | tr -d ' ')
+if [ -z "$EXTRA_FILES" ] && [ "$ACTUAL_C_COUNT" -eq "$EXPECTED_C_COUNT" ]; then
+	pass "Aucun fichier parasite dans libft/ (43 fonctions du sujet + 2 helpers Minishell)"
 else
-	fail "Fichiers inattendus detectes dans libft/ : $EXTRA_FILES (nb .c = $ACTUAL_C_COUNT)"
+	fail "Fichiers inattendus detectes dans libft/ : $EXTRA_FILES (attendu $EXPECTED_C_COUNT fichiers .c, trouve $ACTUAL_C_COUNT)"
 fi
 
 # 2. Official 42 Norminette check
@@ -68,7 +70,7 @@ if command -v norminette >/dev/null 2>&1; then
 	NORM_EXIT=$?
 	if [ "$NORM_EXIT" -eq 0 ] && ! printf "%s\n" "$NORM_OUT" | grep -q "Error"; then
 		OK_FILES=$(printf "%s\n" "$NORM_OUT" | grep -c ": OK!")
-		pass "Norminette officielle 42 validee sans aucune erreur ($OK_FILES/44 fichiers OK!)"
+		pass "Norminette officielle 42 validee sans aucune erreur ($OK_FILES/46 fichiers OK!)"
 	else
 		fail "Erreur Norminette detectee :"
 		printf "%s\n" "$NORM_OUT" | grep -v ": OK!" | head -n 20
@@ -263,8 +265,8 @@ allowed_ext = {
 }
 
 objs = sorted(glob.glob(os.path.join(libft_dir, "ft_*.o")))
-if len(objs) != 43:
-    print(f"GLOBAL_OR_SYM_ERR: Expected 43 .o files, found {len(objs)}")
+if len(objs) != 45:
+    print(f"GLOBAL_OR_SYM_ERR: Expected 45 .o files (43 subject + 2 Minishell helpers), found {len(objs)}")
     sys.exit(1)
 
 global_vars = []
@@ -309,7 +311,7 @@ sys.exit(0)
 PY
 SYM_STATUS=$?
 if [ "$SYM_STATUS" -eq 0 ]; then
-	pass "Audit binaire 'nm' des 43 fichiers .o : 0 variable globale, helpers tous 'static', 0 fonction interdite"
+	pass "Audit binaire 'nm' des 45 fichiers .o (43 sujet + 2 helpers Minishell) : aucune globale ni fonction interdite"
 else
 	fail "Echec de l'audit binaire 'nm' (code $SYM_STATUS)"
 fi

@@ -73,27 +73,11 @@ void	px_free_tab(char **tab)
 	free(tab);
 }
 
-size_t	px_tablen(char **tab)
+static int	px_fill_tab(char **tab, const char *line, char sep)
 {
-	size_t	n;
-
-	n = 0;
-	while (tab && tab[n])
-		n++;
-	return (n);
-}
-
-char	**px_split(const char *line, char sep)
-{
-	char	**tab;
 	size_t	i;
 	size_t	len;
 
-	if (!line)
-		return (NULL);
-	tab = malloc(sizeof(char *) * (px_count_fields(line, sep) + 1));
-	if (!tab)
-		return (NULL);
 	i = 0;
 	while (*line)
 	{
@@ -106,11 +90,28 @@ char	**px_split(const char *line, char sep)
 		{
 			tab[i] = px_dup_field(line, len);
 			if (!tab[i])
-				return (px_free_tab(tab), NULL);
+			{
+				tab[i] = NULL;
+				return (-1);
+			}
 			i++;
 		}
 		line += len;
 	}
 	tab[i] = NULL;
+	return (0);
+}
+
+char	**px_split(const char *line, char sep)
+{
+	char	**tab;
+
+	if (!line)
+		return (NULL);
+	tab = malloc(sizeof(char *) * (px_count_fields(line, sep) + 1));
+	if (!tab)
+		return (NULL);
+	if (px_fill_tab(tab, line, sep) < 0)
+		return (px_free_tab(tab), NULL);
 	return (tab);
 }

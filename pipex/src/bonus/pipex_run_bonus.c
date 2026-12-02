@@ -37,8 +37,6 @@
 **      That is why the fallback is /dev/null and not "leave fd 0 alone".
 */
 
-
-
 /*
 ** Returns the status of the last command: a shell pipeline without pipefail
 ** reports nothing else. pids[] is filled in command order.
@@ -68,10 +66,40 @@ static int	px_reap(pid_t *pids, int n)
 	return (ret);
 }
 
+/*
+** The child inherits a private copy of the parent's pid table. Free it before
+** starting the command so early-exit paths remain clean under Memcheck.
+*/
+static int	px_spawn_one(t_px *px, pid_t *pids, int i)
+{
+	int	pfd[2];
+
+	pfd[0] = -1;
+	pfd[1] = -1;
+	if (i < px->ncmd - 1 && pipe(pfd) < 0)
+		return (-1);
+	pids[i] = fork();
+	if (pids[i] < 0)
+	{
+		px_close_ends(px, pfd, 0);
+		return (-1);
+	}
+	if (pids[i] == 0)
+	{
+		free(pids);
+		px_child(px, pfd, i);
+	}
+	if (i < px->ncmd - 1)
+		close(pfd[1]);
+	if (px->prev >= 0 && px->prev != px->in_fd)
+		close(px->prev);
+	px->prev = pfd[0];
+	return (0);
+}
+
 static int	px_spawn(t_px *px)
 {
 	pid_t	*pids;
-	int		pfd[2];
 	int		i;
 
 	pids = malloc(sizeof(pid_t) * (size_t)px->ncmd);
@@ -80,78 +108,48 @@ static int	px_spawn(t_px *px)
 	i = 0;
 	while (i < px->ncmd)
 	{
-		pfd[0] = -1;
-		pfd[1] = -1;
-		if (i < px->ncmd - 1 && pipe(pfd) < 0)
+		if (px_spawn_one(px, pids, i) < 0)
 			return (free(pids), EXIT_USAGE);
-		pids[i] = fork();
-		if (pids[i] < 0)
-			return (free(pids), EXIT_USAGE);
-		if (pids[i] == 0)
-			px_child(px, pfd, i);
-		if (i < px->ncmd - 1)
-			close(pfd[1]);
-		if (px->prev >= 0 && px->prev != px->in_fd)
-			close(px->prev);
-		px->prev = pfd[0];
 		i++;
 	}
 	return (px_reap(pids, px->ncmd));
 }
 
-static int	px_setup_in(t_px *px, char *file)
+/*
+** Refuse an incomplete mandatory invocation before opening any path; in
+** particular, do not accidentally create the would-be second command as an
+** output file.
+*/
+static int	px_init(t_px *px, int ac, char **av, char **envp)
 {
-	if (!*file)
+	memset(px, 0, sizeof(*px));
+	px->envp = envp;
+	px->in_fd = -1;
+	if (ac < 5)
+		return (px_usage(), -1);
+	px->argv = av + 2;
+	px->ncmd = ac - 3;
+	px->out_file = av[ac - 1];
+	if (!strcmp(av[1], "here_doc"))
 	{
-		errno = ENOENT;
-		px->prev = -1;
-	}
-	else
-		px->prev = open(file, O_RDONLY);
-	if (px->prev < 0)
-	{
-		px_error(file, NULL, EXIT_USAGE);
-		px->prev = open("/dev/null", O_RDONLY);
-		if (px->prev < 0)
+		px->argv++;
+		px->ncmd--;
+		px->in_fd = px_here_doc_file(av[2]);
+		if (px->in_fd < 0)
 			return (-1);
+		px->append = 1;
 	}
+	px->prev = px->in_fd;
+	if (px->prev < 0 && px_setup_in(px, av[1]) < 0)
+		return (-1);
 	return (0);
 }
 
 int	px_run_bonus(int ac, char **av, char **envp)
 {
 	t_px	px;
-	int		first;
 
-	memset(&px, 0, sizeof(px));
-	px.envp = envp;
-	px.in_fd = -1;
-	px.prev = -1;
-	first = 2;
-	/*
-	** ./pipex infile cmd1 cmd2 outfile is 5 arguments, the smallest valid
-	** form; `./pipex in cat cat` is a mistake and must be refused *before*
-	** anything is opened, otherwise "cat" would be created as the output
-	** file and an empty outfile would appear in the user's directory.
-	*/
-	if (ac < 5)
-		return (px_usage(), EXIT_USAGE);
-	if (ac >= 5 && !strcmp(av[1], "here_doc"))
-	{
-		px.in_fd = px_here_doc_file(av[2]);
-		if (px.in_fd < 0)
-			return (EXIT_USAGE);
-		px.append = 1;
-		first = 3;
-	}
-	if (ac - first - 1 < 1)
-		return (px_usage(), EXIT_USAGE);
-	px.argv = av + first;
-	px.ncmd = ac - first - 1;
-	px.out_file = av[ac - 1];
-	if (px.in_fd >= 0)
-		px.prev = px.in_fd;
-	else if (px_setup_in(&px, av[1]) < 0)
+	if (px_init(&px, ac, av, envp) < 0)
 		return (EXIT_USAGE);
 	return (px_spawn(&px));
 }

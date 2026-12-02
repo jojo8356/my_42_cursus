@@ -2,7 +2,7 @@
 # ---------------------------------------------------------------------------
 #  push_swap -- test orchestrator
 #
-#  Six layers, each answering a different question:
+#  Seven layers, each answering a different question:
 #
 #    static      does the source obey the subject and the Norm?
 #    mandatory   does the program do what the subject says, clause by clause?
@@ -40,14 +40,22 @@ while [ $# -gt 0 ]; do
 	case "$1" in
 		--quick) QUICK=1; COMMUNITY=0 ;;
 		--no-community) COMMUNITY=0 ;;
-		--layer) shift; ONLY=${1:-} ;;
+		--layer)
+			shift
+			if [ $# -eq 0 ]; then printf '%s\n' '--layer requires a layer name' >&2; exit 2; fi
+			ONLY=$1
+			;;
 		-h|--help)
-			sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'
+			sed -n '2,20p' "$ROOT/run_tests.sh" | sed 's/^# \{0,1\}//'
 			exit 0 ;;
 		*) printf 'unknown option: %s\n' "$1"; exit 2 ;;
 	esac
 	shift
 done
+case "$ONLY" in
+	""|static|mandatory|benchmark|bonus|robustness|memory|community) ;;
+	*) printf 'unknown layer: %s\n' "$ONLY" >&2; exit 2 ;;
+esac
 
 PASSED=0
 FAILED=0
@@ -68,9 +76,38 @@ layer_wanted() {
 	[ -z "$ONLY" ] || [ "$ONLY" = "$1" ]
 }
 
+# Count only work that will actually run; build is always needed, while
+# --quick and --layer can remove the slower or unselected test layers.
+PROGRESS_TOTAL=1
+for layer in static mandatory benchmark bonus robustness; do
+	if layer_wanted "$layer"; then PROGRESS_TOTAL=$((PROGRESS_TOTAL + 1)); fi
+done
+if [ "$QUICK" -eq 0 ] && layer_wanted memory; then
+	PROGRESS_TOTAL=$((PROGRESS_TOTAL + 1))
+fi
+if [ "$COMMUNITY" -eq 1 ] && layer_wanted community; then
+	PROGRESS_TOTAL=$((PROGRESS_TOTAL + 1))
+fi
+PROGRESS_DONE=0
+
+progress_emit() {
+	local label="$1" percent
+	percent=$((PROGRESS_DONE * 100 / PROGRESS_TOTAL))
+	printf 'PUSHSWAP_PROGRESS: %d%% (%d/%d) — %s\n' "$percent" "$PROGRESS_DONE" "$PROGRESS_TOTAL" "$label" >&2
+}
+progress_current() { progress_emit "$1 — en cours"; }
+progress_advance() {
+	local label="$1"
+	if [ "$PROGRESS_DONE" -lt "$PROGRESS_TOTAL" ]; then
+		PROGRESS_DONE=$((PROGRESS_DONE + 1))
+	fi
+	progress_emit "$label"
+}
+
 run_layer() {
 	local name=$1 script=$2
 	layer_wanted "$name" || return 0
+	progress_current "couche $name"
 	printf '%b▶ %s%b\n' "$BOLD" "$name" "$RESET"
 	local out rc
 	out=$(SAMPLES="$SAMPLES" bash "$script" 2>&1)
@@ -88,6 +125,7 @@ run_layer() {
 		FAILED=$((FAILED + 1))
 		SUMMARY+=("FAIL $name")
 	fi
+	progress_advance "couche $name terminée"
 }
 
 skip_layer() {
@@ -101,6 +139,8 @@ skip_layer() {
 # --------------------------------------------------------------------------
 # build first: several layers assume both binaries exist
 # --------------------------------------------------------------------------
+progress_emit "démarrage des tests push_swap"
+progress_current "build de push_swap et checker"
 printf '%b▶ build%b\n' "$BOLD" "$RESET"
 build_log=$(make -C "$ROOT" fclean >/dev/null 2>&1; make -C "$ROOT" 2>&1)
 rc1=$?
@@ -125,6 +165,7 @@ else
 	FAILED=$((FAILED + 1))
 	SUMMARY+=("FAIL build")
 fi
+progress_advance "build terminé"
 
 # --------------------------------------------------------------------------
 # the layers
@@ -146,6 +187,7 @@ if [ "$COMMUNITY" -eq 0 ]; then
 else
 	layer_wanted community || true
 	if layer_wanted community; then
+		progress_current "couche community"
 		printf '%b▶ community%b\n' "$BOLD" "$RESET"
 		out=$(bash "$ROOT/tests/community.sh" 2>&1)
 		rc=$?
@@ -160,6 +202,7 @@ else
 			FAILED=$((FAILED + 1))
 			SUMMARY+=("FAIL community")
 		fi
+		progress_advance "couche community terminée"
 	fi
 fi
 

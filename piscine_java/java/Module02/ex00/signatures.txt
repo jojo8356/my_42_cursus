@@ -1,0 +1,12 @@
+# Type, hexadecimal prefix bytes. Longer signatures are matched first.
+PNG, 89 50 4E 47 0D 0A 1A 0A
+JPEG, FF D8 FF
+GIF, 47 49 46 38
+PDF, 25 50 44 46 2D
+ZIP, 50 4B 03 04
+GZIP, 1F 8B 08
+BMP, 42 4D
+TIFF, 49 49 2A 00
+OGG, 4F 67 67 53
+MP3, 49 44 33
+ELF, 7F 45 4C 46

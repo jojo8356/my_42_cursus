@@ -44,6 +44,21 @@ static void	check_range(int *tab, int min, int max, const char *name)
 	check(ok, name);
 }
 
+static void	free_split(char **words)
+{
+	int	i;
+
+	if (!words)
+		return ;
+	i = 0;
+	while (words[i])
+	{
+		free(words[i]);
+		i++;
+	}
+	free(words);
+}
+
 static void	test_strjoin(void)
 {
 	char	*strs[4];
@@ -113,23 +128,30 @@ static void	test_split(void)
 		&& t[1] && strcmp(t[1], "les") == 0
 		&& t[2] && strcmp(t[2], "gens") == 0
 		&& t[3] == NULL, "ex05 split mots separes");
+	free_split(t);
 	t = ft_split("abc", "");
 	check(t != NULL && t[0] && strcmp(t[0], "abc") == 0 && t[1] == NULL,
 		"ex05 split charset vide");
+	free_split(t);
 	t = ft_split("", "abc");
 	check(t != NULL && t[0] == NULL, "ex05 split chaine vide");
+	free_split(t);
 	t = ft_split("aaaa", "a");
 	check(t != NULL && t[0] == NULL, "ex05 split que des separateurs");
+	free_split(t);
 	t = ft_split("a.b..c...", ".");
 	check(t != NULL && t[0] && strcmp(t[0], "a") == 0
 		&& t[1] && strcmp(t[1], "b") == 0
 		&& t[2] && strcmp(t[2], "c") == 0 && t[3] == NULL,
 		"ex05 split separateurs consecutifs");
+	free_split(t);
 	t = ft_split("mot", "xyz");
 	check(t != NULL && t[0] && strcmp(t[0], "mot") == 0 && t[1] == NULL,
 		"ex05 split charset sans effet");
+	free_split(t);
 	t = ft_split("ab", "ab");
 	check(t != NULL && t[0] == NULL, "ex05 split tout est separateur");
+	free_split(t);
 }
 
 int	main(void)
