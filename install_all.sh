@@ -55,7 +55,9 @@ Options:
 The full install includes C/C++ build and X11/MLX development packages,
 MiniLibX (cloned to the existing git-ignored ./mlx path and installed under
 /usr/local), Python 3 tooling, JDK 17+ / Maven, QEMU (only if needed), one
-container runtime, minikube and kubectl, plus isolated project Python venvs. Python
+container runtime, minikube and kubectl, plus isolated project Python venvs. Docker
+uses Docker's official APT repository and Engine/CLI packages; the selected user is
+added to the docker group (root-equivalent access; a new login is required). Python
 venvs use a fast local validation cache (manifest hashes + installed-package
 snapshot + pip check); pip installs are skipped when the environment is unchanged.
 Use --refresh-python to force a pip refresh. The Call Me Maybe environment includes
@@ -190,16 +192,13 @@ fi
 
 case "$SELECTED_RUNTIME" in
 	docker)
-		RUNTIME_PACKAGES=(docker.io)
-		COMPOSE_PACKAGE=''
+		RUNTIME_PACKAGES=(docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin)
 		;;
 	podman)
 		RUNTIME_PACKAGES=(podman uidmap slirp4netns fuse-overlayfs)
-		COMPOSE_PACKAGE=''
 		;;
 	none)
 		RUNTIME_PACKAGES=()
-		COMPOSE_PACKAGE=''
 		;;
 	*) die "Internal error: unexpected runtime '$SELECTED_RUNTIME'." ;;
 esac
@@ -289,7 +288,7 @@ confirm_install() {
 	if [[ ! -t 0 ]]; then
 		die 'Non-interactive install: pass --yes to approve the package and Python dependency installation.'
 	fi
-	printf '\nThis installs apt packages/upstream tools, builds MiniLibX and creates or updates project .venv directories. Continue? [y/N] '
+	printf '\nThis installs apt packages/upstream tools, builds MiniLibX and creates or updates project .venv directories. If Docker is selected, the current user may be added to the docker group (root-equivalent privileges). Continue? [y/N] '
 	local reply
 	IFS= read -r reply
 	[[ "$reply" =~ ^[Yy]([Ee][Ss])?$ ]] || die 'Installation cancelled.'
@@ -328,25 +327,54 @@ select_java_packages() {
 	die 'No supported OpenJDK development package (17 or 21) is available in the configured apt repositories.'
 }
 
+docker_ce_packages_available() {
+	local package
+	for package in "${RUNTIME_PACKAGES[@]}"; do
+		apt_has_package "$package" || return 1
+	done
+	return 0
+}
+
+ensure_docker_apt_repository() {
+	[[ "$SELECTED_RUNTIME" == docker ]] || return 0
+	local distribution="${ID:-}" codename="${VERSION_CODENAME:-}"
+	local architecture repository_url key_file source_file
+
+	if docker_ce_packages_available; then
+		log 'Docker CE packages are available from the configured APT repositories.'
+		return 0
+	fi
+	if ((DRY_RUN)); then
+		log "Would configure Docker's official APT repository for ${distribution:-Debian/Ubuntu} ${codename:-this release}."
+		return 0
+	fi
+	[[ -n "$codename" ]] || die 'Cannot determine this Debian/Ubuntu release codename for Docker’s APT repository.'
+	architecture="$(dpkg --print-architecture)" || die 'Could not determine the host APT architecture.'
+	repository_url="https://download.docker.com/linux/$distribution"
+	key_file=/etc/apt/keyrings/docker.asc
+	source_file=/etc/apt/sources.list.d/my42-docker.list
+
+	if ! grep -RqsF "$repository_url" /etc/apt/sources.list /etc/apt/sources.list.d 2>/dev/null; then
+		log 'Adding Docker’s official APT repository and signing key.'
+		run_as_root apt-get install -y --no-install-recommends ca-certificates curl
+		run_as_root install -m 0755 -d /etc/apt/keyrings
+		if [[ ! -s "$key_file" ]]; then
+			curl -fsSL "$repository_url/gpg" | run_as_root tee "$key_file" >/dev/null
+		fi
+		run_as_root chmod a+r "$key_file"
+		printf 'deb [arch=%s signed-by=%s] %s %s stable\n' \
+			"$architecture" "$key_file" "$repository_url" "$codename" \
+			| run_as_root tee "$source_file" >/dev/null
+	else
+		log 'Docker’s official APT repository is already configured; refreshing its package index.'
+	fi
+	run_as_root apt-get update
+	docker_ce_packages_available \
+		|| die "Docker CE packages are unavailable for $distribution/$codename ($architecture); check the Docker APT repository and supported architecture."
+}
+
 select_runtime_packages() {
-	if [[ "$SELECTED_RUNTIME" == docker ]]; then
-		if apt_has_package docker-cli; then
-			RUNTIME_PACKAGES+=(docker-cli)
-			log 'Adding the separate docker-cli package; Docker tests require the client executable.'
-		fi
-		if apt_has_package docker-compose-v2; then
-			COMPOSE_PACKAGE='docker-compose-v2'
-		elif apt_has_package docker-compose-plugin; then
-			COMPOSE_PACKAGE='docker-compose-plugin'
-		elif apt_has_package docker-compose; then
-			# Some Debian/Ubuntu releases package Compose v1 as a standalone CLI.
-			# setup.sh detects this and reports the compatible command explicitly.
-			COMPOSE_PACKAGE='docker-compose'
-		else
-			warn 'No Compose package is visible in the current apt metadata; the real install resolves candidates after apt-get update, and Docker Engine will still be installed.'
-		fi
-		[[ -n "$COMPOSE_PACKAGE" ]] && RUNTIME_PACKAGES+=("$COMPOSE_PACKAGE")
-	elif [[ "$SELECTED_RUNTIME" == podman ]] && apt_has_package podman-compose; then
+	if [[ "$SELECTED_RUNTIME" == podman ]] && apt_has_package podman-compose; then
 		RUNTIME_PACKAGES+=(podman-compose)
 	fi
 	return 0
@@ -360,33 +388,34 @@ install_apt_packages() {
 		[[ "$SELECTED_HYPERVISOR" == none ]] && log 'No provider found; QEMU is the only hypervisor family this installer will add.'
 	fi
 	if [[ $DRY_RUN -eq 1 ]]; then
+		print_command apt-get update
+		ensure_docker_apt_repository
 		select_runtime_packages
 		select_java_packages
 		all_packages=("${CORE_PACKAGES[@]}" "${JAVA_PACKAGES[@]}" "${VM_PACKAGES[@]}" "${RUNTIME_PACKAGES[@]}")
-		print_command apt-get update
 		print_command apt-get install -y --no-install-recommends "${all_packages[@]}"
 		return 0
 	fi
 	run_as_root apt-get update
+	ensure_docker_apt_repository
 	select_runtime_packages
 	select_java_packages
 	all_packages=("${CORE_PACKAGES[@]}" "${JAVA_PACKAGES[@]}" "${VM_PACKAGES[@]}" "${RUNTIME_PACKAGES[@]}")
 	run_as_root apt-get install -y --no-install-recommends "${all_packages[@]}"
 }
 
-ensure_docker_cli() {
+verify_docker_cli() {
 	[[ "$SELECTED_RUNTIME" == docker && $DRY_RUN -eq 0 ]] || return 0
-	command -v docker >/dev/null 2>&1 && return 0
-	if apt_has_package docker-cli; then
-		log 'Docker daemon is installed but its CLI is missing; installing docker-cli explicitly.'
-		run_as_root apt-get install -y --no-install-recommends docker-cli
-	fi
 	command -v docker >/dev/null 2>&1 \
-		|| die 'Docker was selected, but the docker CLI executable is still missing after installing available Docker packages.'
+		|| die 'Docker CE was installed without the docker CLI executable.'
 }
 
 start_docker_service_if_possible() {
-	[[ "$SELECTED_RUNTIME" == docker && $DRY_RUN -eq 0 ]] || return 0
+	[[ "$SELECTED_RUNTIME" == docker ]] || return 0
+	if ((DRY_RUN)); then
+		log 'Would enable and start docker.service after installing Docker Engine.'
+		return 0
+	fi
 	if command -v systemctl >/dev/null 2>&1 && [[ -d /run/systemd/system ]]; then
 		if ! run_as_root systemctl enable --now docker; then
 			warn 'Could not start Docker automatically. Start docker.service and verify the current user can access the daemon.'
@@ -396,6 +425,34 @@ start_docker_service_if_possible() {
 			warn 'Could not start Docker with the service command; start the daemon manually if needed.'
 		fi
 	fi
+}
+
+add_current_user_to_docker_group() {
+	[[ "$SELECTED_RUNTIME" == docker ]] || return 0
+	local target_user
+	if [[ $EUID -eq 0 ]]; then
+		target_user="${SUDO_USER:-}"
+	else
+		target_user="$(id -un)"
+	fi
+	if [[ -z "$target_user" || "$target_user" == root ]]; then
+		warn 'Could not identify a non-root account for Docker group access; add your account to the docker group manually if needed.'
+		return 0
+	fi
+	if id -nG "$target_user" | tr ' ' '\n' | grep -Fxq docker; then
+		log "User '$target_user' already belongs to the docker group."
+		if ! id -nG | tr ' ' '\n' | grep -Fxq docker; then
+			warn 'This shell has not picked up the docker group yet; log out and back in before running Docker without sudo.'
+		fi
+		return 0
+	fi
+	if ((DRY_RUN)); then
+		log "Would add '$target_user' to the docker group; a new login is required for the membership to take effect."
+		return 0
+	fi
+	warn "Adding '$target_user' to the docker group grants root-equivalent privileges."
+	run_as_root usermod -aG docker "$target_user"
+	warn "Added '$target_user' to the docker group; log out and back in before running Docker without sudo."
 }
 
 install_minilibx() {
@@ -689,8 +746,9 @@ main() {
 	log "Container runtime selected for this run: $SELECTED_RUNTIME"
 	confirm_install
 	install_apt_packages
-	ensure_docker_cli
+	verify_docker_cli
 	start_docker_service_if_possible
+	add_current_user_to_docker_group
 	install_minilibx
 
 	if [[ $DRY_RUN -eq 1 ]]; then
