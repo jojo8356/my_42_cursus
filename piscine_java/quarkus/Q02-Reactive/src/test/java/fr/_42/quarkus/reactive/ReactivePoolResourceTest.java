@@ -29,7 +29,7 @@ class ReactivePoolResourceTest {
         given().contentType(ContentType.JSON)
                 .body(Map.of("name", "Q02 Updated", "city", "Paris", "capacity", 100,
                         "open", false))
-                .when().put("/pools/{id}", id).then().statusCode(200).body(equalTo(true));
+                .when().put("/pools/{id}", id).then().statusCode(200).body(equalTo("true"));
         given().when().get("/pools/{id}", id).then().statusCode(200)
                 .body("open", equalTo(false));
 
