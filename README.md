@@ -73,7 +73,7 @@ foundations (Circle 1) to advanced concurrency (Circle 3) and the C++ track
 | :--- | :--- | :--- | :--- | :---: | :--- |
 | **Rank 03** | [**`minishell/`**](minishell/README.md) | `minishell` binary | Mini shell: lexer/parser, env & variable expansion, pipes, redirections, logical operators (`&&`/`||`), wildcards | ✅ Bonus features | **60 tests** (7 C suites: basic, variables, quotes, pipes, redirects, logical, wildcards) |
 | **Rank 03** | [**`philosophers/`**](philosophers/README.md) | `philo` & `philo_bonus` binaries | Dining philosophers: threads + mutex (mandatory), processes + named semaphores (bonus), race-free timing & messaging | ✅ Named semaphores | **87/87 tests** (Python suite, mandatory + bonus) |
-| **Rank 03** | [**`codexion/`**](codexion/README.md) | `codexion` binary | Dining-philosophers-style concurrency: `n_coders` threads each needing **both** neighboring USB dongles to compile, monitor thread tracking burnout deadlines, POSIX mutex + condition variables, **no global variables** (single `t_sim` struct), FIFO & EDF scheduling | ✅ EDF scheduler · dongle cooldown | **157/158 student tests** (log format, monotonicity, burnout deadline, cooldown, stability) + **Norm v4.1** |
+| **Rank 03** | [**`codexion/`**](codexion/README.md) | `codexion` binary | Dining-philosophers-style concurrency: `n_coders` threads need **both** neighboring USB dongles, with atomic pair acquisition, FIFO/EDF priority, starvation prevention, burnout monitoring and POSIX synchronization; **no global variables** | ✅ EDF scheduler · dongle cooldown | **158/158 external checks** (build, CLI, logging, scheduling, burnout, cooldown, stability) + **Norm v4.1** |
 
 #### 🔴 Circle 4 — C++
 
@@ -137,6 +137,11 @@ Each project is self-contained, free of tracked build artifacts, and organized a
 my_42_cursus/
 ├── README.md                           # Monorepo overview (EN / FR)
 ├── .gitignore                          # Strict C artifact & binary ignore rules
+├── setup.sh                            # Host/provider inventory and optional setup orchestration
+├── install_all.sh                      # Debian/Ubuntu toolchains and isolated project dependencies
+├── run_all_test.sh                     # Filtered test orchestration, progress, logs and clean-pass cache
+├── scripts/
+│   └── run_tests_virtualbox.sh         # Managed Debian VM runner (VirtualBox default, QEMU optional)
 ├── docs/
 │   └── C_PROJECT_ARCHITECTURE_GUIDE.md # Professional C project layout & Makefile guide
 ├── libft/                              # Rank 00 — Standalone C standard library (v19.3)
@@ -269,10 +274,11 @@ my_42_cursus/
 │   ├── philo_bonus/                   # bonus: processes + named semaphores
 │   ├── tests/                         # Python suite (87/87)
 │   └── Makefile
-├── codexion/                          # Rank 03 — dining-philosophers concurrency (coders + USB dongles)
-│   ├── codexion.c / codexion.h        # main, arg parsing, t_sim orchestration
-│   ├── coder/                         # coder threads + compilation cycle (wait/compile/debug/refactor)
-│   ├── dongle/                        # per-dongle mini-heap (FIFO/EDF) + acquisition logic
+├── codexion/                          # Rank 03 — concurrent coder/dongle scheduler
+│   ├── codexion.c / codexion.h        # CLI parsing and shared simulation types
+│   ├── simulation.c                   # simulation and resource initialization/cleanup
+│   ├── coder/                         # coder threads + compile/debug/refactor cycle
+│   ├── dongle/                        # FIFO/EDF waiter queue, atomic pair acquisition, cooldown
 │   ├── monitor/                       # monitor thread tracking burnout deadlines
 │   ├── log/ utils/                    # thread-safe logging + helpers
 │   └── Makefile
@@ -382,6 +388,9 @@ make -C push_swap
 make -C minishell
 make -C philosophers
 
+# Build Codexion (Rank 03 concurrent scheduler)
+make -C codexion
+
 # 6. Build Exam Rank 02 (4-level practice binary)
 make -C exam_rank02
 
@@ -415,7 +424,22 @@ cd ft_transcendence && pip install -r requirements.txt && python manage.py migra
 
 ### Verification & Test Suites
 
-Run each project's full automated verification pipeline directly from its directory:
+Use the repository-wide runner to execute available suites, or run an individual project's command below. The runner reports global progress in percentages (and Codexion's per-check progress), preserves logs under `/tmp`, and caches only clean successes outside the checkout.
+
+```bash
+# Preview the selected suite plan without running tests
+./run_all_test.sh --dry-run
+
+# Run all available default suites
+./run_all_test.sh
+
+# Run Codexion only, forcing a fresh external-checker run
+./run_all_test.sh --only codexion --rerun-all
+```
+
+Use `--only` / `--skip` to filter suites; `--with-vm` and `--with-quarkus` opt in to optional VM and Maven checks. The Codexion checker is configured by `./install_all.sh --codexion-tester-only` or by setting `CODEXION_TESTER=/path/to/run_all_tests.sh`. For host setup, `./setup.sh --check` is read-only; `./install_all.sh --dry-run` previews Debian/Ubuntu package and environment changes.
+
+Individual project pipelines can also be run directly:
 
 ```bash
 # Libft: symbol audit (nm) + 11,407 unit assertions + ASan/UBSan + malloc fault injection
@@ -448,8 +472,8 @@ bash minishell/tests/run_tests.sh
 # Philosophers: 87/87 tests (Python, mandatory + bonus)
 python3 philosophers/tests/test_philo.py
 
-# Codexion: 157/158 student tests (log format, monotonicity, burnout deadline, cooldown, stability)
-#   via the external Testeur-Codexion suite (./run_all_tests.sh <codexion dir> --no-valgrind)
+# Codexion: external suite (158/158 checks: build, CLI, logging, scheduling, cooldown, stability)
+./run_all_test.sh --only codexion --rerun-all
 
 # Piscine Python: 44/44 reference checker (modules 00-08) + 65/65 home pytest (09-10 + structure)
 (cd piscine_python && python3 -m pytest tests/)
@@ -596,7 +620,7 @@ track C++ (cercle 4) — complétés par les recueils d'examen **Exam Rank**.
 | :--- | :--- | :--- | :--- | :---: | :--- |
 | **Rang 03** | [**`minishell/`**](minishell/README.md) | binaire `minishell` | Mini shell : lexeur/parsing, expansion d'environnement et variables, pipes, redirections, opérateurs logiques (`&&`/`||`), wildcards | ✅ Fonctionnalités bonus | **60 tests** (7 suites C : basic, variables, quotes, pipes, redirects, logiques, wildcards) |
 | **Rang 03** | [**`philosophers/`**](philosophers/README.md) | binaires `philo` & `philo_bonus` | Philosophes dînant : threads + mutex (obligatoire), processus + sémaphores nommés (bonus), timing et messagerie sans courses | ✅ Sémaphores nommés | **87/87 tests** (suite Python, obligatoire + bonus) |
-| **Rang 03** | [**`codexion/`**](codexion/README.md) | binaire `codexion` | Concurrence sur le modèle des philosophes dînants : `n_coders` threads devant détenir **les deux** dongles USB voisins pour compiler, thread monitor traquant les deadlines de burnout, mutex + variables de condition POSIX, **aucune variable globale** (un seul `t_sim`), ordonnancement FIFO & EDF | ✅ Ordonnanceur EDF · cooldown des dongles | **157/158 tests étudiants** (format de log, monotonie, deadline de burnout, cooldown, stabilité) + **Norme v4.1** |
+| **Rang 03** | [**`codexion/`**](codexion/README.md) | binaire `codexion` | Concurrence sur le modèle des philosophes dînants : `n_coders` threads acquièrent atomiquement **les deux** dongles USB voisins, avec priorités FIFO/EDF, prévention de famine, suivi du burnout et synchronisation POSIX ; **aucune variable globale** | ✅ Ordonnanceur EDF · cooldown des dongles | **158/158 contrôles externes** (build, arguments, logs, ordonnanceur, burnout, cooldown, stabilité) + **Norme v4.1** |
 
 #### 🔴 Cercle 4 — C++
 
@@ -675,7 +699,7 @@ Le dépôt est organisé sans aucun fichier binaire parasite (`.o`, `.a`, exécu
 - **`push_swap/`** trie deux piles d'entiers en un minimum de mouvements : `push_swap.c` (sorteur + pousseur), `push_swap_utils.c` (opérations SA/SB/PA/PB), validé par **388 vérifications** (cas, benchmark, différentiel).
 - **`minishell/`** est un mini shell C : lexeur/parser, expansion d'environnement et variables, pipes, redirections, opérateurs logiques (`&&`/`||`) et wildcards. Validé par **7 suites C / 60 tests** (`tests/run_tests.sh`).
 - **`philosophers/`** implémente le problème des philosophes dînants : `philo/` (threads + mutex, obligatoire) et `philo_bonus/` (processus + sémaphores nommés, bonus). Validé par une **suite Python 87/87**.
-- **`codexion/`** est une simulation de concurrence sur le modèle des philosophes dînants : `n_coders` threads doivent détenir les deux dongles USB voisins pour compiler, un thread **monitor** traque les deadlines de burnout, synchronisation par mutex + variables de condition POSIX, **aucune variable globale** (un seul `t_sim` partagé), ordonnancement **FIFO/EDF** via tas mini par dongle. Validée par la **suite étudiante 157/158** et conforme à la **Norme v4.1**.
+- **`codexion/`** est une simulation de concurrence sur le modèle des philosophes dînants : `n_coders` threads acquièrent atomiquement les deux dongles USB voisins pour compiler ; un thread **monitor** suit les deadlines de burnout et des mutex/variables de condition POSIX protègent l'état partagé. Il n'y a **aucune variable globale** (un seul `t_sim`). Les priorités FIFO/EDF sont gérées par une file commune de demandes de paires, avec réservation des dongles libres pour prévenir la famine tout en laissant tourner les paires disjointes. Validée par **158/158 contrôles externes** et conforme à la **Norme v4.1**.
 - **`exam_rank02/`** est le recueil d'examen Rank 02 : 4 niveaux (chaînes, manipulation avancée, algorithmes, mémoire & listes) regroupés par dossier `level_1/`…`level_4/`, prototypes dans `include/exam_rank02.h`. Validé par **4 suites C / 111 tests** (`make test`).
 - **`exam_rank_03/`** est le recueil d'examen Rank 03 : niveau 1 (`filter`, `ft_scanf`, `get_next_line`) et niveau 2 (`n_queens`, `permutations`, `powerset`, `rip`, `tsp`), chacun autonome. Validé par une **suite Python 90/90**.
 - **`cub3d/`** est le raycasting (Wolfenstein 3D) : lancer de rayons DDA, cartographie de textures, portes, sprites, minimap, miniLibX — **Rang 04 avec bonus complet**. Validé par **8 suites / 186 tests**.
@@ -721,6 +745,9 @@ make -C push_swap
 make -C minishell
 make -C philosophers
 
+# Compiler Codexion (ordonnanceur concurrent, Rang 03)
+make -C codexion
+
 # Compiler Exam Rank 02 (binaire 4 niveaux)
 make -C exam_rank02
 
@@ -754,6 +781,23 @@ cd ft_transcendence && pip install -r requirements.txt && python manage.py migra
 
 ### Lancer les suites de tests
 
+Le runner global permet de lancer les suites disponibles ou de filtrer des projets. Il affiche la progression en pourcentage (y compris par contrôle pour Codexion), conserve les journaux dans `/tmp` et ne met en cache que les réussites sans avertissement, hors du dépôt.
+
+```bash
+# Prévisualiser les suites sélectionnées sans lancer les tests
+./run_all_test.sh --dry-run
+
+# Lancer toutes les suites disponibles par défaut
+./run_all_test.sh
+
+# Relancer uniquement Codexion, sans utiliser le cache
+./run_all_test.sh --only codexion --rerun-all
+```
+
+Utilise `--only` / `--skip` pour filtrer les suites ; `--with-vm` et `--with-quarkus` activent les vérifications optionnelles en VM et Maven. Le testeur externe Codexion se configure avec `./install_all.sh --codexion-tester-only` ou `CODEXION_TESTER=/chemin/vers/run_all_tests.sh`. `./setup.sh --check` effectue un inventaire en lecture seule ; `./install_all.sh --dry-run` prévisualise les changements de paquets et d'environnements sur Debian/Ubuntu.
+
+Les commandes de test propres à chaque projet restent également disponibles :
+
 ```bash
 # Libft : audit binaire nm + 11 407 assertions + ASan/UBSan + pannes malloc déterministes
 make -C libft/tests
@@ -785,8 +829,8 @@ bash minishell/tests/run_tests.sh
 # Philosophers : 87/87 tests (Python, obligatoire + bonus)
 python3 philosophers/tests/test_philo.py
 
-# Codexion : 157/158 tests étudiants (format de log, monotonie, deadline de burnout, cooldown, stabilité)
-#   via le testeur externe Testeur-Codexion (./run_all_tests.sh <dir codexion> --no-valgrind)
+# Codexion : suite externe (158/158 contrôles : build, arguments, logs, ordonnanceur, cooldown, stabilité)
+./run_all_test.sh --only codexion --rerun-all
 
 # Piscine Python : 44/44 checker de référence (00-08) + 65/65 pytest maison (09-10 + structure)
 (cd piscine_python && python3 -m pytest tests/)
