@@ -1147,21 +1147,23 @@ main() {
 				skip_suite "$qid" "Quarkus ${qid#quarkus-}" 'Maven (mvn) n’est pas installé.'
 			done
 		else
+			# Maven/JVM must keep UTF-8 path decoding even though the general test
+			# environment is normalized to LC_ALL=C.
 			run_suite quarkus-q00 'Quarkus Q00-REST' "$ROOT_DIR" \
-				mvn -B -f piscine_java/quarkus/Q00-REST/pom.xml test
+				env LC_ALL=C.UTF-8 mvn -B -f piscine_java/quarkus/Q00-REST/pom.xml test
 			run_suite quarkus-q01 'Quarkus Q01-CDI' "$ROOT_DIR" \
-				mvn -B -f piscine_java/quarkus/Q01-CDI/pom.xml test
+				env LC_ALL=C.UTF-8 mvn -B -f piscine_java/quarkus/Q01-CDI/pom.xml test
 			if runtime_reachable; then
 				run_suite quarkus-q02 'Quarkus Q02-Reactive (runtime requis)' "$ROOT_DIR" \
-					mvn -B -f piscine_java/quarkus/Q02-Reactive/pom.xml test
+					env LC_ALL=C.UTF-8 mvn -B -f piscine_java/quarkus/Q02-Reactive/pom.xml test
 			else
 				skip_suite quarkus-q02 'Quarkus Q02-Reactive' 'Docker/Podman joignable requis pour les services de test.'
 			fi
 			run_suite quarkus-q03 'Quarkus Q03-Mutiny' "$ROOT_DIR" \
-				mvn -B -f piscine_java/quarkus/Q03-Mutiny/pom.xml test
+				env LC_ALL=C.UTF-8 mvn -B -f piscine_java/quarkus/Q03-Mutiny/pom.xml test
 			if runtime_reachable; then
 				run_suite quarkus-q04 'Quarkus Q04-Transactions (runtime requis)' "$ROOT_DIR" \
-					mvn -B -f piscine_java/quarkus/Q04-Transactions/pom.xml test
+					env LC_ALL=C.UTF-8 mvn -B -f piscine_java/quarkus/Q04-Transactions/pom.xml test
 			else
 				skip_suite quarkus-q04 'Quarkus Q04-Transactions' 'Docker/Podman joignable requis pour les services de test.'
 			fi
