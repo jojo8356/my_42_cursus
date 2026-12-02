@@ -12,9 +12,20 @@
 set -Eeuo pipefail
 
 ROOT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+CALLER_DIR="$PWD"
+CODEXION_TESTER="${CODEXION_TESTER:-}"
+CODEXION_TESTER_REPOSITORY="https://github.com/enadeaud/Testeur-Codexion.git"
+CODEXION_TESTER_DATA_HOME="${XDG_DATA_HOME:-${HOME:-$ROOT_DIR}/.local/share}"
+CODEXION_TESTER_DIR="$CODEXION_TESTER_DATA_HOME/my_42_cursus/testers/Testeur-Codexion"
+CODEXION_TESTER_CONFIG_FILE="${XDG_CONFIG_HOME:-${HOME:-$ROOT_DIR}/.config}/my_42_cursus/codexion_tester"
+CODEXION_TESTER_ONLY=0
 DRY_RUN=0
 ASSUME_YES=0
 SKIP_PYTHON=0
+
+if [[ -z "$CODEXION_TESTER" && -r "$CODEXION_TESTER_CONFIG_FILE" ]]; then
+	IFS= read -r CODEXION_TESTER < "$CODEXION_TESTER_CONFIG_FILE" || CODEXION_TESTER=''
+fi
 REFRESH_PYTHON="${INSTALL_ALL_REFRESH_PYTHON:-0}"
 PYTHON_ENV_STATE_VERSION=1
 SKIP_VM=0
@@ -50,6 +61,7 @@ Options:
   --skip-containers     Do not install Docker or Podman
   --skip-kubernetes     Do not install minikube and kubectl
   --skip-mlx            Do not clone/build/install MiniLibX for graphics projects
+  --codexion-tester-only Install/configure the Codexion checker without apt packages
   -h, --help            Show this help
 
 The full install includes C/C++ build and X11/MLX development packages,
@@ -63,6 +75,14 @@ snapshot + pip check); pip installs are skipped when the environment is unchange
 Use --refresh-python to force a pip refresh. The Call Me Maybe environment includes
 PyTorch/Transformers and can be a large download. Model weights are not downloaded
 by this script.
+
+The external Codexion checker is cloned from Testeur-Codexion into
+$XDG_DATA_HOME/my_42_cursus/testers/Testeur-Codexion (or
+~/.local/share/my_42_cursus/testers/Testeur-Codexion). Its path is saved under
+$XDG_CONFIG_HOME/my_42_cursus/codexion_tester so run_all_test.sh can find it in
+later shells. Set CODEXION_TESTER=/path/to/run_all_tests.sh to use an existing
+checker instead, or run ./install_all.sh --codexion-tester-only to configure it
+without installing system packages.
 
 Rootless VM example (answer n at the prompt):
   MY42_TEST_VM_BACKEND=qemu ./install_all.sh
@@ -92,6 +112,7 @@ while (($#)); do
 		--skip-containers) SKIP_CONTAINERS=1 ;;
 		--skip-kubernetes) SKIP_KUBERNETES=1 ;;
 		--skip-mlx) SKIP_MLX=1 ;;
+		--codexion-tester-only) CODEXION_TESTER_ONLY=1 ;;
 		-h|--help) usage; exit 0 ;;
 		*) die "Unknown option: $1 (use --help)." ;;
 	esac
@@ -248,6 +269,85 @@ print_command() {
 	printf '\n'
 }
 
+resolve_codexion_tester() {
+	local candidate="$1" parent
+	[[ "$candidate" == /* ]] || candidate="$CALLER_DIR/$candidate"
+	[[ -f "$candidate" && -r "$candidate" ]] || return 1
+	parent="$(cd -- "$(dirname -- "$candidate")" && pwd -P)" || return 1
+	printf '%s/%s\n' "$parent" "$(basename -- "$candidate")"
+}
+
+persist_codexion_tester() {
+	((DRY_RUN)) && return 0
+	local config_dir temporary
+	config_dir="$(dirname -- "$CODEXION_TESTER_CONFIG_FILE")"
+	mkdir -p -- "$config_dir" || return 1
+	temporary="$CODEXION_TESTER_CONFIG_FILE.tmp.$$"
+	if ! (umask 077; printf '%s\n' "$CODEXION_TESTER" > "$temporary"); then
+		rm -f -- "$temporary"
+		return 1
+	fi
+	if ! mv -f -- "$temporary" "$CODEXION_TESTER_CONFIG_FILE"; then
+		rm -f -- "$temporary"
+		return 1
+	fi
+	return 0
+}
+
+install_codexion_tester() {
+	local selected='' parent staging_dir
+
+	if [[ -n "$CODEXION_TESTER" ]]; then
+		selected="$(resolve_codexion_tester "$CODEXION_TESTER")" \
+			|| die "CODEXION_TESTER must point to a readable script: $CODEXION_TESTER"
+	elif [[ -f "$CODEXION_TESTER_DIR/run_all_tests.sh" && \
+		-r "$CODEXION_TESTER_DIR/run_all_tests.sh" ]]; then
+		selected="$CODEXION_TESTER_DIR/run_all_tests.sh"
+	elif ((DRY_RUN)); then
+		log "Would clone $CODEXION_TESTER_REPOSITORY into $CODEXION_TESTER_DIR and save CODEXION_TESTER for future run_all_test.sh invocations."
+		CODEXION_TESTER="$CODEXION_TESTER_DIR/run_all_tests.sh"
+		export CODEXION_TESTER
+		return 0
+	else
+		if [[ -e "$CODEXION_TESTER_DIR" ]]; then
+			die "Codexion tester directory exists but has no readable run_all_tests.sh: $CODEXION_TESTER_DIR"
+		fi
+		parent="$(dirname -- "$CODEXION_TESTER_DIR")"
+		mkdir -p -- "$parent" || die "Cannot create Codexion tester directory: $parent"
+		staging_dir="$(mktemp -d "$parent/.Testeur-Codexion.XXXXXX")" \
+			|| die 'Could not create a temporary directory for the Codexion tester.'
+		rmdir -- "$staging_dir"
+		if ! GIT_TERMINAL_PROMPT=0 git clone --depth 1 --branch main \
+			"$CODEXION_TESTER_REPOSITORY" "$staging_dir"; then
+			rm -rf -- "$staging_dir"
+			warn 'Could not download Testeur-Codexion; the external Codexion suite will remain skipped.'
+			CODEXION_TESTER=''
+			return 0
+		fi
+		if [[ ! -f "$staging_dir/run_all_tests.sh" || ! -r "$staging_dir/run_all_tests.sh" ]]; then
+			rm -rf -- "$staging_dir"
+			die 'The Testeur-Codexion checkout does not contain a readable run_all_tests.sh.'
+		fi
+		chmod u+x "$staging_dir/run_all_tests.sh" || {
+			rm -rf -- "$staging_dir"
+			die 'Could not make the Codexion external checker executable.'
+		}
+		if ! mv -- "$staging_dir" "$CODEXION_TESTER_DIR"; then
+			rm -rf -- "$staging_dir"
+			die "Could not install Testeur-Codexion at $CODEXION_TESTER_DIR"
+		fi
+		selected="$CODEXION_TESTER_DIR/run_all_tests.sh"
+	fi
+
+	CODEXION_TESTER="$selected"
+	export CODEXION_TESTER
+	if persist_codexion_tester; then
+		log "Codexion external checker configured: $CODEXION_TESTER"
+	else
+		warn "Could not persist CODEXION_TESTER in $CODEXION_TESTER_CONFIG_FILE; export it when running run_all_test.sh."
+	fi
+}
+
 confirm_root_access() {
 	local reply
 
@@ -266,6 +366,7 @@ confirm_root_access() {
 	if [[ ! -t 0 ]]; then
 		log "Non-interactive run defaults the root/sudo question to no; starting the rootless VM test workflow (backend: ${MY42_TEST_VM_BACKEND:-virtualbox})."
 		[[ -x "$ROOT_DIR/scripts/run_tests_virtualbox.sh" ]] || die 'The rootless VM test runner is missing or not executable.'
+		install_codexion_tester
 		exec "$ROOT_DIR/scripts/run_tests_virtualbox.sh"
 	fi
 	while true; do
@@ -276,6 +377,7 @@ confirm_root_access() {
 			[nN]|[nN][oO]|'')
 				log 'Root/sudo access was declined; no host packages will be installed before starting the rootless VM test workflow.'
 				[[ -x "$ROOT_DIR/scripts/run_tests_virtualbox.sh" ]] || die 'The rootless VM test runner is missing or not executable.'
+				install_codexion_tester
 				exec "$ROOT_DIR/scripts/run_tests_virtualbox.sh"
 				;;
 			*) warn 'Please answer y or n.' ;;
@@ -740,6 +842,12 @@ install_kubernetes_tools() {
 }
 
 main() {
+	if ((CODEXION_TESTER_ONLY)); then
+		install_codexion_tester
+		log 'Codexion tester-only setup complete.'
+		return 0
+	fi
+
 	confirm_root_access
 	log "Host: ${PRETTY_NAME:-Debian/Ubuntu Linux}"
 	log "Hypervisor available before installation: $SELECTED_HYPERVISOR"
@@ -750,6 +858,7 @@ main() {
 	start_docker_service_if_possible
 	add_current_user_to_docker_group
 	install_minilibx
+	install_codexion_tester
 
 	if [[ $DRY_RUN -eq 1 ]]; then
 		log 'Python CLI plan: pipx install uv; pipx install norminette.'

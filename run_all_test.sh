@@ -18,6 +18,11 @@ fi
 
 ROOT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 CALLER_DIR="$PWD"
+CODEXION_TESTER="${CODEXION_TESTER:-}"
+CODEXION_TESTER_CONFIG_FILE="${XDG_CONFIG_HOME:-${HOME:-$ROOT_DIR}/.config}/my_42_cursus/codexion_tester"
+if [[ -z "$CODEXION_TESTER" && -r "$CODEXION_TESTER_CONFIG_FILE" ]]; then
+	IFS= read -r CODEXION_TESTER < "$CODEXION_TESTER_CONFIG_FILE" || CODEXION_TESTER=''
+fi
 CACHE_VERSION=1
 # Keep this outside the checkout so `git pull` cannot replace the cache.
 CACHE_FILE="${XDG_CACHE_HOME:-${HOME:-/tmp}/.cache}/my_42_cursus/run_all_test.json"
@@ -82,8 +87,8 @@ Lance séquentiellement les suites de tests connues du dépôt. Par défaut, auc
 paquet n'est installé et aucun service n'est démarré. Les options --with-vm et
 --with-quarkus peuvent respectivement lancer une VM temporaire ou des Dev Services
 qui utilisent Docker/Podman. Le checker de référence Piscine Python (00–08)
-est fourni dans le dépôt et lancé par défaut; le testeur Codexion nécessite
-CODEXION_TESTER. Les journaux sont conservés dans /tmp.
+est fourni dans le dépôt et lancé par défaut. Le testeur externe Codexion est
+configuré par install_all.sh, ou via CODEXION_TESTER. Les journaux sont conservés dans /tmp.
 
 Sélection (uniquement pour cette exécution; relancer sans filtre réactive tout):
   --only LISTE          N'exécuter que ces identifiants (séparés par des virgules)
