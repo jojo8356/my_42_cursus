@@ -165,3 +165,10 @@ exam_rank_03/tests/__pycache__/
 .cm_venv/
 *_venv/
 env/
+
+# Cinema4 shared Maven module: its directory name collides with the generic
+# core-dump ignore pattern above, so explicitly keep the project sources.
+!piscine_java/cinema4/core/
+!piscine_java/cinema4/core/**
+# H2 files and uploaded images created by a local Cinema4 deployment.
+piscine_java/cinema4/**/data/
