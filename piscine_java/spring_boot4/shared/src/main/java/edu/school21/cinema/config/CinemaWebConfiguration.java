@@ -136,11 +136,15 @@ public class CinemaWebConfiguration implements WebMvcConfigurer {
         @Override
         public boolean preHandle(javax.servlet.http.HttpServletRequest request,
                                  javax.servlet.http.HttpServletResponse response,
-                                 Object handler) throws Exception {
+                                 Object handler) {
             String language = request.getParameter("lang");
             if (language != null && !"en".equalsIgnoreCase(language) && !"fr".equalsIgnoreCase(language)) {
-                response.sendError(javax.servlet.http.HttpServletResponse.SC_BAD_REQUEST,
-                        "Supported languages are en and fr.");
+                try {
+                    response.sendError(javax.servlet.http.HttpServletResponse.SC_BAD_REQUEST,
+                            "Supported languages are en and fr.");
+                } catch (java.io.IOException exception) {
+                    throw new IllegalStateException("Could not reject the unsupported locale.", exception);
+                }
                 return false;
             }
             boolean handled = super.preHandle(request, response, handler);
