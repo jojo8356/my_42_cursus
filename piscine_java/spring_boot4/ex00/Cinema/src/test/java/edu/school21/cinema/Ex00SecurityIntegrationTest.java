@@ -79,16 +79,16 @@ class Ex00SecurityIntegrationTest {
     void unauthenticatedUsersAreRedirectedFromProtectedRoutesToTheCustomLoginPage() throws Exception {
         mockMvc.perform(get("/admin/panel/halls"))
                 .andExpect(status().is3xxRedirection())
-                .andExpect(redirectedUrl("/signIn"));
+                .andExpect(redirectedUrl("http://localhost/signIn"));
         mockMvc.perform(get("/sessions/search").param("filmName", "Quiet"))
                 .andExpect(status().is3xxRedirection())
-                .andExpect(redirectedUrl("/signIn"));
+                .andExpect(redirectedUrl("http://localhost/signIn"));
         mockMvc.perform(get("/films/1/chat"))
                 .andExpect(status().is3xxRedirection())
-                .andExpect(redirectedUrl("/signIn"));
+                .andExpect(redirectedUrl("http://localhost/signIn"));
         mockMvc.perform(get("/films/1/chat/messages"))
                 .andExpect(status().is3xxRedirection())
-                .andExpect(redirectedUrl("/signIn"));
+                .andExpect(redirectedUrl("http://localhost/signIn"));
     }
 
     @Test
