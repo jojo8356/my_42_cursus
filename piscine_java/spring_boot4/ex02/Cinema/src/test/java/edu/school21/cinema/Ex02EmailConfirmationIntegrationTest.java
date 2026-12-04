@@ -23,6 +23,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
 import java.nio.file.Paths;
+import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.Locale;
 import java.util.UUID;
@@ -131,9 +132,10 @@ class Ex02EmailConfirmationIntegrationTest {
     void invalidExpiredAndMalformedLinksNeverActivateAnAccount() throws Exception {
         String expiredEmail = uniqueEmail();
         String expiredToken = ConfirmationTokens.newToken();
+        LocalDateTime expiredAt = LocalDateTime.now(Clock.systemUTC()).minusMinutes(5);
         User expired = new User("Test", "Expired", expiredEmail, "+1(555)5551234",
                 passwordEncoder.encode("Cinema!2026"), UserRole.USER, AccountStatus.NOT_CONFIRMED,
-                ConfirmationTokens.sha256(expiredToken), LocalDateTime.now().minusMinutes(5));
+                ConfirmationTokens.sha256(expiredToken), expiredAt);
         users.saveAndFlush(expired);
 
         mockMvc.perform(get("/confirm/" + expiredToken))
