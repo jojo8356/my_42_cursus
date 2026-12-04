@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="480" height="720" viewBox="0 0 480 720" role="img" aria-labelledby="title desc">
+  <title id="title">No poster available</title>
+  <desc id="desc">A dark cinema screen with a gold ticket icon.</desc>
+  <defs>
+    <linearGradient id="background" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#141b2c"/>
+      <stop offset="1" stop-color="#202b40"/>
+    </linearGradient>
+  </defs>
+  <rect width="480" height="720" fill="url(#background)"/>
+  <rect x="38" y="38" width="404" height="644" rx="20" fill="none" stroke="#caa869" stroke-opacity=".35" stroke-width="2"/>
+  <path d="M155 278h170v40a24 24 0 0 0 0 48v40H155v-40a24 24 0 0 0 0-48z" fill="#caa869"/>
+  <path d="M240 286v110" stroke="#202b40" stroke-dasharray="8 8" stroke-width="5"/>
+  <text x="240" y="482" fill="#f4f0e8" font-family="sans-serif" font-size="25" letter-spacing="4" text-anchor="middle">CINEMA</text>
+  <text x="240" y="520" fill="#aab4c6" font-family="sans-serif" font-size="15" letter-spacing="2" text-anchor="middle">POSTER COMING SOON</text>
+</svg>
