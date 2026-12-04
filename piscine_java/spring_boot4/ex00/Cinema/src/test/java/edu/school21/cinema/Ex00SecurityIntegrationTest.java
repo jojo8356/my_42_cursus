@@ -28,7 +28,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestBuilders.formLogin;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -159,9 +158,9 @@ class Ex00SecurityIntegrationTest {
                 passwordEncoder.encode("Cinema!2026"), UserRole.USER, AccountStatus.CONFIRMED, null, null);
         users.saveAndFlush(account);
 
-        MvcResult login = mockMvc.perform(formLogin("/signIn")
-                        .user("username", email)
-                        .password("password", "Cinema!2026")
+        MvcResult login = mockMvc.perform(post("/signIn")
+                        .param("username", email)
+                        .param("password", "Cinema!2026")
                         .param("remember-me", "true")
                         .with(csrf()))
                 .andExpect(status().is3xxRedirection())
@@ -186,9 +185,9 @@ class Ex00SecurityIntegrationTest {
     void administratorLoginRedirectsToTheManagementArea() throws Exception {
         User administrator = storedUser(UserRole.ADMIN);
 
-        MvcResult login = mockMvc.perform(formLogin("/signIn")
-                        .user("username", administrator.getEmail())
-                        .password("password", "Cinema!2026")
+        MvcResult login = mockMvc.perform(post("/signIn")
+                        .param("username", administrator.getEmail())
+                        .param("password", "Cinema!2026")
                         .with(csrf()))
                 .andExpect(status().is3xxRedirection())
                 .andExpect(redirectedUrl("/admin/panel/halls"))

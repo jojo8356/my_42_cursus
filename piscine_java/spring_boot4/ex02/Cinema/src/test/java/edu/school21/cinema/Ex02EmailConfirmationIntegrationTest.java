@@ -36,7 +36,6 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestBuilders.formLogin;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -106,8 +105,8 @@ class Ex02EmailConfirmationIntegrationTest {
         User beforeConfirmation = users.findByEmailIgnoreCase(email).orElseThrow(AssertionError::new);
         assertEquals(AccountStatus.NOT_CONFIRMED, beforeConfirmation.getConfirmationStatus());
 
-        mockMvc.perform(formLogin("/signIn").user("username", email)
-                        .password("password", "Cinema!2026").with(csrf()))
+        mockMvc.perform(post("/signIn").param("username", email)
+                        .param("password", "Cinema!2026").with(csrf()))
                 .andExpect(status().is3xxRedirection())
                 .andExpect(redirectedUrl("/signIn?error"));
 
@@ -122,8 +121,8 @@ class Ex02EmailConfirmationIntegrationTest {
         mockMvc.perform(get("/confirm/" + registration.token))
                 .andExpect(status().isOk())
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("already been used")));
-        mockMvc.perform(formLogin("/signIn").user("username", email)
-                        .password("password", "Cinema!2026").with(csrf()))
+        mockMvc.perform(post("/signIn").param("username", email)
+                        .param("password", "Cinema!2026").with(csrf()))
                 .andExpect(status().is3xxRedirection())
                 .andExpect(redirectedUrl("/profile"));
     }
@@ -157,9 +156,9 @@ class Ex02EmailConfirmationIntegrationTest {
 
     @Test
     void bootstrappedConfirmedAdministratorCanSignInToTheManagementArea() throws Exception {
-        mockMvc.perform(formLogin("/signIn")
-                        .user("username", "admin@cinema.local")
-                        .password("password", "Admin!2026")
+        mockMvc.perform(post("/signIn")
+                        .param("username", "admin@cinema.local")
+                        .param("password", "Admin!2026")
                         .with(csrf()))
                 .andExpect(status().is3xxRedirection())
                 .andExpect(redirectedUrl("/admin/panel/halls"));
