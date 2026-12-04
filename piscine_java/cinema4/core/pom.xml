@@ -97,6 +97,13 @@
       <version>${spring.version}</version>
       <scope>test</scope>
     </dependency>
+    <!-- Provides Tomcat's upgrade strategy to Spring's WebSocket config in MockMvc tests. -->
+    <dependency>
+      <groupId>org.apache.tomcat.embed</groupId>
+      <artifactId>tomcat-embed-websocket</artifactId>
+      <version>9.0.114</version>
+      <scope>test</scope>
+    </dependency>
     <dependency>
       <groupId>com.jayway.jsonpath</groupId>
       <artifactId>json-path</artifactId>
