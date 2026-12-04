@@ -1,5 +1,7 @@
 package edu.school21.cinema.config;
 
+import edu.school21.cinema.interceptors.CsrfInterceptor;
+import edu.school21.cinema.interceptors.RequestIdentityInterceptor;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.web.multipart.MultipartResolver;
