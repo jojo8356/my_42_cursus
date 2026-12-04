@@ -101,7 +101,7 @@
     <dependency>
       <groupId>org.apache.tomcat.embed</groupId>
       <artifactId>tomcat-embed-websocket</artifactId>
-      <version>9.0.114</version>
+      <version>9.0.108</version>
       <scope>test</scope>
     </dependency>
     <dependency>
