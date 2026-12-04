@@ -3,6 +3,7 @@ package edu.school21.cinema.controllers;
 import edu.school21.cinema.services.FilmService;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
+import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -30,7 +31,8 @@ public class AdminFilmController {
                          @RequestParam("releaseYear") int releaseYear,
                          @RequestParam("ageRestriction") int ageRestriction,
                          @RequestParam("description") String description,
-                         @RequestParam(value = "poster", required = false) MultipartFile poster) throws IOException {
+                         @RequestParam(value = "poster", required = false) MultipartFile poster,
+                         RedirectAttributes redirectAttributes) throws IOException {
         byte[] posterBytes = poster == null || poster.isEmpty() ? null : poster.getBytes();
         films.create(name, releaseYear, ageRestriction, description,
                 posterBytes, poster == null ? null : poster.getOriginalFilename());

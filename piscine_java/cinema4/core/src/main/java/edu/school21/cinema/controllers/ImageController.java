@@ -17,6 +17,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestAttribute;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.multipart.MultipartFile;
+import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -34,7 +35,8 @@ public class ImageController {
     @PostMapping("/images")
     public String upload(@RequestParam("filmId") long filmId,
                          @RequestParam("image") MultipartFile image,
-                         @RequestAttribute(BrowserIdentityService.REQUEST_ATTRIBUTE) String browserId)
+                         @RequestAttribute(BrowserIdentityService.REQUEST_ATTRIBUTE) String browserId,
+                         RedirectAttributes redirectAttributes)
             throws IOException {
         films.findById(filmId);
         images.upload(browserId, image == null ? null : image.getBytes(),

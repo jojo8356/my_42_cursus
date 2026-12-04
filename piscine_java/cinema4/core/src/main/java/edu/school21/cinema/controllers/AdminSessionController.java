@@ -5,6 +5,7 @@ import edu.school21.cinema.services.FilmService;
 import edu.school21.cinema.services.HallService;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
+import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -37,7 +38,8 @@ public class AdminSessionController {
     public String create(@RequestParam("filmId") long filmId,
                          @RequestParam("hallId") long hallId,
                          @RequestParam("dateTime") String dateTime,
-                         @RequestParam("ticketPrice") BigDecimal ticketPrice) {
+                         @RequestParam("ticketPrice") BigDecimal ticketPrice,
+                         RedirectAttributes redirectAttributes) {
         LocalDateTime startsAt;
         try {
             startsAt = LocalDateTime.parse(dateTime);
