@@ -170,5 +170,6 @@ env/
 # core-dump ignore pattern above, so explicitly keep the project sources.
 !piscine_java/cinema4/core/
 !piscine_java/cinema4/core/**
-# H2 files and uploaded images created by a local Cinema4 deployment.
+# H2 files and uploaded images created by local Cinema deployments.
 piscine_java/cinema4/**/data/
+piscine_java/spring_boot4/**/data/
