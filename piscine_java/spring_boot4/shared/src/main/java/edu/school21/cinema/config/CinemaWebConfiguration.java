@@ -1,27 +1,23 @@
 package edu.school21.cinema.config;
 
 import edu.school21.cinema.interceptors.RequestIdentityInterceptor;
-import org.springframework.context.MessageSource;
 import org.springframework.context.annotation.Bean;
-import org.springframework.context.support.ReloadableResourceBundleMessageSource;
-import org.springframework.validation.DefaultMessageCodesResolver;
+import org.springframework.context.annotation.Configuration;
 import org.springframework.validation.MessageCodesResolver;
 import org.springframework.validation.Validator;
 import org.springframework.validation.beanvalidation.LocalValidatorFactoryBean;
-import org.springframework.web.servlet.LocaleResolver;
+import org.springframework.web.multipart.MultipartResolver;
+import org.springframework.web.multipart.support.StandardServletMultipartResolver;
 import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
 import org.springframework.web.servlet.config.annotation.ResourceHandlerRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
-import org.springframework.web.servlet.i18n.CookieLocaleResolver;
 import org.springframework.web.servlet.i18n.LocaleChangeInterceptor;
 import org.springframework.web.servlet.view.freemarker.FreeMarkerConfigurer;
 import org.springframework.web.servlet.view.freemarker.FreeMarkerViewResolver;
-import org.springframework.context.i18n.LocaleContextHolder;
 
-import java.util.Locale;
 import java.util.Properties;
 
-@org.springframework.context.annotation.Configuration
+@Configuration
 public class CinemaWebConfiguration implements WebMvcConfigurer {
     private final RequestIdentityInterceptor requestIdentityInterceptor;
     private final LocaleChangeInterceptor localeChangeInterceptor;
@@ -36,48 +32,6 @@ public class CinemaWebConfiguration implements WebMvcConfigurer {
         this.localeChangeInterceptor = localeChangeInterceptor;
         this.validator = validator;
         this.messageCodesResolver = messageCodesResolver;
-    }
-
-    @Bean
-    public LocaleResolver localeResolver() {
-        CookieLocaleResolver resolver = new CookieLocaleResolver();
-        resolver.setCookieName("cinema-locale");
-        resolver.setCookiePath("/");
-        resolver.setCookieMaxAge(365 * 24 * 60 * 60);
-        resolver.setCookieHttpOnly(true);
-        resolver.setDefaultLocale(Locale.ENGLISH);
-        return resolver;
-    }
-
-    @Bean(name = "messageSource")
-    public MessageSource messageSource() {
-        ReloadableResourceBundleMessageSource source = new ReloadableResourceBundleMessageSource();
-        source.setBasename("classpath:messages");
-        source.setDefaultEncoding("UTF-8");
-        source.setFallbackToSystemLocale(false);
-        source.setCacheSeconds(-1);
-        return source;
-    }
-
-    @Bean
-    public LocalValidatorFactoryBean localValidatorFactoryBean(MessageSource messageSource) {
-        LocalValidatorFactoryBean validator = new LocalValidatorFactoryBean();
-        validator.setValidationMessageSource(messageSource);
-        return validator;
-    }
-
-    @Bean
-    public MessageCodesResolver messageCodesResolver() {
-        DefaultMessageCodesResolver resolver = new DefaultMessageCodesResolver();
-        resolver.setMessageCodeFormatter(DefaultMessageCodesResolver.Format.PREFIX_ERROR_CODE);
-        return resolver;
-    }
-
-    @Bean
-    public LocaleChangeInterceptor localeChangeInterceptor() {
-        LocaleChangeInterceptor interceptor = new SupportedLocaleChangeInterceptor();
-        interceptor.setParamName("lang");
-        return interceptor;
     }
 
     @Bean
@@ -107,8 +61,8 @@ public class CinemaWebConfiguration implements WebMvcConfigurer {
     }
 
     @Bean(name = "multipartResolver")
-    public org.springframework.web.multipart.MultipartResolver multipartResolver() {
-        return new org.springframework.web.multipart.support.StandardServletMultipartResolver();
+    public MultipartResolver multipartResolver() {
+        return new StandardServletMultipartResolver();
     }
 
     @Override
@@ -130,28 +84,5 @@ public class CinemaWebConfiguration implements WebMvcConfigurer {
     @Override
     public MessageCodesResolver getMessageCodesResolver() {
         return messageCodesResolver;
-    }
-
-    private static final class SupportedLocaleChangeInterceptor extends LocaleChangeInterceptor {
-        @Override
-        public boolean preHandle(javax.servlet.http.HttpServletRequest request,
-                                 javax.servlet.http.HttpServletResponse response,
-                                 Object handler) throws javax.servlet.ServletException {
-            String language = request.getParameter("lang");
-            if (language != null && !"en".equalsIgnoreCase(language) && !"fr".equalsIgnoreCase(language)) {
-                try {
-                    response.sendError(javax.servlet.http.HttpServletResponse.SC_BAD_REQUEST,
-                            "Supported languages are en and fr.");
-                } catch (java.io.IOException exception) {
-                    throw new IllegalStateException("Could not reject the unsupported locale.", exception);
-                }
-                return false;
-            }
-            boolean handled = super.preHandle(request, response, handler);
-            if (handled && language != null) {
-                LocaleContextHolder.setLocale(Locale.forLanguageTag(language), true);
-            }
-            return handled;
-        }
     }
 }
