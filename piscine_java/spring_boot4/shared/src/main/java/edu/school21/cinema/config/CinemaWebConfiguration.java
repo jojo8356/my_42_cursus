@@ -136,7 +136,7 @@ public class CinemaWebConfiguration implements WebMvcConfigurer {
         @Override
         public boolean preHandle(javax.servlet.http.HttpServletRequest request,
                                  javax.servlet.http.HttpServletResponse response,
-                                 Object handler) {
+                                 Object handler) throws javax.servlet.ServletException {
             String language = request.getParameter("lang");
             if (language != null && !"en".equalsIgnoreCase(language) && !"fr".equalsIgnoreCase(language)) {
                 try {
